@@ -268,7 +268,10 @@ SQLite (see "What is stored" below).
   settlement period: delivered volume `qsdiji2` and supplier compensation volume `qcviji2`, positive for turn-down),
   `settlement-period-level` (Supplier Sourcing Cost, market and system prices) and `party-level` (daily compensation cashflows).
   Compensation is the compensation volume times the SSC; over a day it equals Elexon's own total of VTP compensation cashflow
-  (`scvj`). Party names come from Elexon's list of BSC signatories, re-read weekly. Settlement data is published about five working
+  (`scvj`). The VTP does not pay it: suppliers are paid from a pot mutualised across BSC parties. To show how far turn-down
+  follows price, the KPIs and VTP table give each VTP's *capture price* (market index price weighted by turn-down volume) against
+  the average market price over the range, and its share of turn-down at the 16:00-19:00 peak (12.5% of the day) and in the
+  priciest quarter of half-hours (25% if turn-down ignored price). Party names come from Elexon's list of BSC signatories, re-read weekly. Settlement data is published about five working
   days after the day, so the latest days stay missing until a later ingest; each day is fetched once with the latest settlement
   run then published (II, then SF, R1 ... RF over the following 14 months), and `--force` fetches it again; `--no-settlement`
   skips it. About 7 MB of downloads and 27,000 stored rows per day. The tab lists the VTPs (turn-down, turn-up, compensation, how
