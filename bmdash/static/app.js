@@ -16,7 +16,7 @@ const DIMS = Object.keys(DIM_LABEL);
 const state = { view: 'overview', unit: null, from: null, to: null, bucket: 'auto',
   metric: 'net', split: 'tech', bdim: 'party', filters: {}, day: null, bnd: null, cmetric: 'bind', cview: 'boundary', rkind: 'production', rsplit: 'gsp', rt: null, rgsp: null, rlong: null, rmsg: null,
   ic: null, icp: null, imetric: 'net', isplit: 'ic', ibd: 'party', imap: 'volume', ipdir: 'buy', it: null, iheat: 'clear', rvd: null, rvic: null, rvm: 'over', rvt: 'over',
-  dmetric: 'proc', dsplit: 'none', dbd: 'party', dp: null, dev: null, ddir: null, dtag: null, dtest: null, dz: null, dzm: 'proc', dzev: null, dbin: null, vmap: 'gross' };
+  dmetric: 'proc', dsplit: 'none', dbd: 'party', dp: null, dev: null, ddir: null, dtag: null, dtest: null, dz: null, dzm: 'proc', dzev: null, dbin: null, vmap: 'gross', vp: null, vu: null, vs: null, tm: 'vol', tsp: null };
 let META = { days: [] };
 
 function readHash() {
@@ -29,7 +29,7 @@ function readHash() {
   Object.assign(state, { bucket: 'auto', metric: vlpView ? 'volume' : 'net', split: unitView ? 'direction' : vlpView ? 'party' : 'tech', bdim: unitView ? 'pair' : 'party', day: null,
     bnd: null, cmetric: 'bind', cview: 'boundary', rkind: 'production', rsplit: 'gsp', rt: null, rgsp: null, rlong: null, rmsg: null,
     ic: null, icp: null, imetric: 'net', isplit: 'ic', ibd: 'party', imap: 'volume', ipdir: 'buy', it: null, iheat: 'clear', rvd: null, rvic: null, rvm: 'over', rvt: 'over',
-    dmetric: 'proc', dsplit: 'none', dbd: 'party', dp: null, dev: null, ddir: null, dtag: null, dtest: null, dz: null, dzm: 'proc', dzev: null, dbin: null, dpx: 'clr', dscp: 'clr', ddl: 'clr', vmap: 'gross' });
+    dmetric: 'proc', dsplit: 'none', dbd: 'party', dp: null, dev: null, ddir: null, dtag: null, dtest: null, dz: null, dzm: 'proc', dzev: null, dbin: null, dpx: 'clr', dscp: 'clr', ddl: 'clr', vmap: 'gross', vp: null, vu: null, vs: null, tm: 'vol', tsp: null });
   const p = new URLSearchParams(qs || '');
   state.filters = {};
   for (const [k, v] of p) {
@@ -55,6 +55,7 @@ function stateHash() {
   if (state.view === 'icrev') for (const k of ['rvd', 'rvic', 'rvm', 'rvt']) if (state[k]) p.set(k, state[k]);
   if (state.view === 'dfs') for (const k of ['dmetric', 'dsplit', 'dbd', 'dp', 'dev', 'ddir', 'dtag', 'dtest', 'dz', 'dzm', 'dzev', 'dbin', 'dpx', 'dscp', 'ddl']) if (state[k]) p.set(k, state[k]);
   if (state.view === 'vlp' && state.vmap) p.set('vmap', state.vmap);
+  if (state.view === 'vtp') for (const k of ['vp', 'vu', 'vs', 'tm', 'tsp']) if (state[k]) p.set(k, state[k]);
   for (const [k, v] of Object.entries(state.filters)) if (v.length) p.set('f.' + k, v.join('|'));
   const path = state.view === 'unit' ? `unit/${encodeURIComponent(state.unit)}` : state.view;
   return `#/${path}?${p}`;
@@ -98,6 +99,7 @@ const DRILL_FIELDS = {
   interconnectors: { ic: [(v) => icName(v), 'all interconnectors'], icp: [(v) => v, 'all counterparties'], it: [(v) => `${momentLabel(v)} selected`, 'whole range'] },
   icrev: { rvd: [(v) => `${fmtDay(v)} in detail`, 'busiest day'], rvic: [(v) => icName(v), 'busiest link'] },
   dfs: { dev: [(v) => `event ${v}`, 'latest event'], dp: [(v) => v, 'all providers'], dz: [(v) => `zone ${v}`, 'all zones'] },
+  vtp: { vp: [(v) => tName(v), 'all VTPs'], vu: [(v) => `unit ${v}`, 'all units'], vs: [(v) => `supplier ${tName(v)}`, 'all suppliers'] },
 };
 // Unit names of REMIT messages seen in the outage table, so the trail can name an opened outage (survives a reload).
 const remitNames = (() => { try { return JSON.parse(sessionStorage.getItem('remitNames')) || {}; } catch { return {}; } })();
@@ -106,7 +108,7 @@ function noteRemitNames(rows) {
   for (const r of rows) if (r.mrid) remitNames[r.mrid] = `${r.name || r.asset}${r.start ? `, from ${+r.start.slice(8, 10)} ${MON[+r.start.slice(5, 7) - 1]}` : ''}`;
   try { sessionStorage.setItem('remitNames', JSON.stringify(remitNames)); } catch { /* storage off */ }
 }
-const VIEW_NAME = { overview: 'Overview', units: 'Units', constraints: 'Constraints', remit: 'REMIT', interconnectors: 'Interconnectors', icrev: 'IC reversals', dfs: 'DFS', vlp: 'VLPs' };
+const VIEW_NAME = { overview: 'Overview', units: 'Units', constraints: 'Constraints', remit: 'REMIT', interconnectors: 'Interconnectors', icrev: 'IC reversals', dfs: 'DFS', vlp: 'VLPs', vtp: 'VTPs' };
 
 /** What a click-through can change: the page, its range, filters and the selections that page has. */
 function drillKey() {
@@ -483,7 +485,7 @@ function drillTime(t, bucket) {
   }
   const end = bucket === 'day' ? d : bucket === 'week' ? addDays(d, 6)
     : iso(new Date(Date.UTC(+d.slice(0, 4), +d.slice(5, 7), 0)));
-  zoomTo({ from: d, to: end > META.max ? META.max : end, bucket: 'auto', day: state.view === 'unit' && bucket === 'day' ? d : state.day });
+  zoomTo({ from: d, to: end > extent().max ? extent().max : end, bucket: 'auto', day: state.view === 'unit' && bucket === 'day' ? d : state.day });
   if (state.view === 'unit' && bucket === 'day') pendingReveal = '#dayCard';
 }
 
@@ -761,6 +763,21 @@ const GLOSS = {
   vlptod: ['Time of day', 'Accepted VLP volume in each half-hour of the day, averaged over the days in the range (so a typical day), with the VLP share of all BM volume in that half-hour. Useful for setting VLP dispatch against your demand shape and hedges.'],
   vlpgsp: ['By GSP group', 'A secondary BM unit may only hold sites in one GSP group, and the group letter is in its id (V__B... is East Midlands). Public data does not say which supplier\'s customers are inside a VLP\'s units, so the GSP group is the finest public guide to where a supplier\'s customers could be affected. Click a region or row to filter the whole tab to it.'],
   vlptype: ['BM unit types', 'Elexon types every BM unit: T (transmission-connected), E (embedded in a distribution network), S (supplier BM units, ids 2__), V (VLP secondary BM units, V__), I (interconnectors). The chart compares their volume-weighted average accepted offer and bid prices; VLP units are drawn solid.'],
+  vtp: ['Virtual Trading Party (VTP)', 'A BSC party that trades flexibility from sites it does not supply in the wholesale market, introduced by BSC modification P415. Like a Virtual Lead Party it groups its customers\' meters into secondary BM units (ids V__), one per GSP group; many parties hold both roles. Settlement then moves the energy between it and each affected supplier, and compensates the supplier.'],
+  vtpdir: ['Turn-down and turn-up', 'Turn-down: the VTP\'s sites used less electricity (or exported more) than they would have, so their supplier bought energy it cannot bill; Elexon\'s supplier compensation volume is positive. Turn-up is the reverse: the sites used more, and the volume is negative.'],
+  vtpcomp: ['Compensation', 'What the supplier is due for the energy its customers did not take: the compensation volume times the Supplier Sourcing Cost for that half-hour. Turn-down pays the supplier; turn-up comes out negative, a payment the other way. Summed over a day it equals Elexon\'s total VTP compensation cashflow.'],
+  vtpdown: ['Turn-down volume', 'Elexon\'s supplier compensation volume where it is positive: energy the VTP\'s sites did not use, which their supplier had bought.'],
+  vtpup: ['Turn-up volume', 'Elexon\'s supplier compensation volume where it is negative: extra energy the VTP\'s sites used, shown here as a positive volume.'],
+  ssc: ['Supplier Sourcing Cost (SSC)', 'The price, per MWh, at which suppliers are compensated for volume a VTP moves. Elexon publishes it with each settlement period; the time-of-day chart sets it against the market price.'],
+  vtptod: ['Time of day', 'Turn-down and turn-up in each half-hour of the day, averaged over the days held in the range, against the average market index price, system buy price and Supplier Sourcing Cost for that half-hour.'],
+  vtpheat: ['Day × settlement period', 'One cell per half-hour: the net volume moved (turn-down less turn-up). Click a day to zoom to it.'],
+  vtpparty: ['VTPs', 'The secondary BSC party behind each VTP unit, named from Elexon\'s list of BSC signatories. The roles shown are those Elexon lists for it: Virtual Trading Party, Virtual Lead Party, Asset Metering VLP, Supplier.'],
+  vtpunit: ['VTP units', 'Secondary BM units (ids V__): a VTP\'s sites in one GSP group (the letter after V__). One unit can hold customers of many suppliers.'],
+  vtpsupplier: ['Suppliers affected', 'The suppliers whose customers a VTP moved, named from the primary BM units the settlement data assigns its volume to. The compensation column is what each is due.'],
+  vtpsunit: ['Supplier BM units', 'Primary BM units (ids 2__): a supplier\'s customers in one GSP group. Settlement assigns each VTP unit\'s volume to the supplier units its sites belong to.'],
+  vtpshare: ['Share', 'This supplier\'s share of the net compensation shown in the table.'],
+  vtpperiods: ['Active periods', 'Half-hours with any turn-down or turn-up.'],
+  vtpother: ['Other delivered', 'Volume Elexon records as delivered by the party\'s units with no supplier compensation volume against it. In the settlement data this is mostly Balancing Mechanism actions by VLP units, which are on the VLPs tab.'],
   amendment: ['Amendment', 'Whether the record is the original acceptance (ORI) or a later change to an earlier one, for example an update or deletion.'],
 };
 const tip = (k) => (GLOSS[k] ? `<button type="button" class="info" data-tip="${k}" aria-label="What does ${esc(GLOSS[k][0])} mean?" title="Click for what ${esc(GLOSS[k][0])} means">i</button>` : '');
@@ -3608,7 +3625,7 @@ async function viewVlp(main) {
         <li><b>Offers move your customers' demand down; bids move it up.</b> A VLP offer means less import (or more export) at its sites; a bid, more import. Broadly, the BSC corrects your imbalance position for the volume a VLP delivers (modification P344), but your customer's meter, and so what you bill, still records the change: a turn-down is energy you bought and cannot bill, a turn-up energy you bill but did not buy.</li>
         <li><b>Timing</b>: the time-of-day chart shows when VLPs are dispatched, to set against your shape and your hedges.</li>
         <li><b>Not every <code>V__</code> unit is customers' demand.</b> Several VLPs register standalone batteries as secondary BM units (most of Habitat Energy's carry battery site names), which only affect a supplier through that battery's own import and export.</li>
-        <li><b>Virtual Trading Parties</b> (modification P415) extend the role to the wholesale market. Those trades are not BM actions and do not appear in Elexon's BM data, so they are not in this tab.</li>
+        <li><b>Virtual Trading Parties</b> (modification P415) extend the role to the wholesale market. Those trades are not BM actions, so they are not in this tab: the VTPs tab shows them, from Elexon's settlement data, with the suppliers whose customers were moved.</li>
       </ul>
       <p class="muted small">This is a summary for orientation, not a reading of the BSC: check the current Code (Sections Q, S and T) and Elexon's guidance for how delivered volumes are allocated to you.</p>
     </div>
@@ -3841,8 +3858,16 @@ async function vParties(el) {
     { key: 'offer_vol', label: 'Offers', num: true, fmt: mwh, tip: 'vlpoffer' }, { key: 'op', label: 'Avg offer', num: true, fmt: price, tip: 'avgoffer', cls: 'hide-sm' },
     { key: 'bid_vol', label: 'Bids', num: true, fmt: mwh, tip: 'vlpbid' }, { key: 'bp', label: 'Avg bid', num: true, fmt: price, tip: 'avgbid', cls: 'hide-sm' },
     { key: 'net', label: 'Net cost', num: true, fmt: (x) => gbp(x), tip: 'net' },
+    ...(TMETA.parties.length ? [{ key: 'vtp', label: 'Wholesale', cls: 'hide-sm', tip: 'vtp',
+      html: (r) => { const t = tPartyByBm(r.g); return t ? `<a href="#" class="to-vtp" data-id="${esc(t.id)}" title="Open ${esc(t.name)} on the VTPs tab: its wholesale (P415) turn-down and the suppliers affected">VTPs tab →</a>` : '<span class="muted">–</span>'; } }] : []),
   ], rows, { onRow: (r) => { const f = { ...state.filters }; if (picked.includes(r.g)) delete f.party; else f.party = [r.g]; drill({ filters: f }); },
     rowCls: (r) => (picked.includes(r.g) ? 'sel' : ''), rowTip: (r) => (picked.includes(r.g) ? 'Show every party again' : `Filter the tab to ${r.g}`), sort: { key: 'gross', desc: true } });
+  el.addEventListener('click', (e) => {  // the VTPs tab link inside a row, rather than the row's own click
+    const a = e.target.closest('a.to-vtp');
+    if (!a) return;
+    e.preventDefault(); e.stopPropagation();
+    drill({ view: 'vtp', vp: a.dataset.id, vu: null, vs: null, tsp: null });
+  }, true);
 }
 
 async function vUnits(el) {
@@ -3857,13 +3882,341 @@ async function vUnits(el) {
   ], rows, { onRow: (r) => openUnit(r.bm_unit), rowTip: (r) => `Open the unit page for ${r.bm_unit}`, sort: { key: 'gross', desc: true }, limit: 200 });
 }
 
+// ------------------------------------------------------------------ VTPs tab: wholesale (P415) activity, from settlement data
+// Elexon's settlement reports (SAA-I014) give, per settlement period, the volume each VTP unit (secondary BM unit, V__)
+// moved at each supplier's BM unit (primary, 2__), and the compensation due to that supplier. See vtp.py. The tab only
+// exists where the backend serves it (the Android app does not), so its nav link stays hidden until /api/vtp/meta answers.
+
+let TMETA = { min: null, max: null, parties: [] };
+async function loadTMeta() {
+  try {
+    const r = await fetch('/api/vtp/meta');
+    if (!r.ok) return;
+    TMETA = await r.json();
+  } catch { return; }
+  $('#nav a[data-view="vtp"]')?.removeAttribute('hidden');
+  for (const p of TMETA.parties) noteVtpName(p.id, p.name);
+}
+// Party names by id, so click-through crumbs can name a VTP or supplier (kept for the session).
+const vtpNames = (() => { try { return JSON.parse(sessionStorage.getItem('vtpNames')) || {}; } catch { return {}; } })();
+function noteVtpName(id, name) {
+  if (!id || !name || vtpNames[id] === name) return;
+  vtpNames[id] = name;
+  try { sessionStorage.setItem('vtpNames', JSON.stringify(vtpNames)); } catch { /* storage off */ }
+}
+const tName = (id) => vtpNames[id] || id;
+const tParty = (id) => TMETA.parties.find((p) => p.id === id);
+const tPartyByBm = (name) => TMETA.parties.find((p) => p.active && p.bm_party === name);  // only parties with wholesale trades
+const ROLE = { VT: ['VTP', 'Virtual Trading Party'], VP: ['VLP', 'Virtual Lead Party'], AV: ['AMVLP', 'Asset Metering VLP'], TS: ['Supplier', 'Supplier'] };
+const roleTags = (roles, long = false) => (roles || '').split(',').filter((r) => ROLE[r]).map((r) => `<span class="role" title="${esc(ROLE[r][1])}">${esc(ROLE[r][long ? 1 : 0])}</span>`).join('');
+const tGsp = (g) => (g && GSP_NAME['_' + g] ? GSP_NAME['_' + g] : 'Unknown');
+const unitGsp = (u) => (/^[V2]__[A-P]/.test(u || '') ? u[3] : '');
+const tNet = (r) => n0(r.down) + n0(r.up);
+const tComp = (r) => n0(r.comp_down) + n0(r.comp_up);
+const tGross = (r) => Math.abs(n0(r.down)) + Math.abs(n0(r.up));
+const tParams = (extra = {}) => ({ from: state.from, to: state.to, party: state.vp || '', unit: state.vu || '', supplier: state.vs || '', ...extra });
+const TMEAS = { vol: 'Volume', comp: 'Compensation' };
+const TSPLIT = { none: 'Turn-down / turn-up', party: 'VTP', unit: 'VTP unit', supplier: 'Supplier', gsp: 'GSP group' };
+// By default split by what the page is not already narrowed to: suppliers on a VTP's or unit's page, VTPs (or a VTP's
+// units) once a supplier is picked.
+const tSplit = () => (TSPLIT[state.tsp] ? state.tsp : state.vs ? (state.vu ? 'none' : state.vp ? 'unit' : 'party') : state.vp || state.vu ? 'supplier' : 'party');
+const tLabel = (dim, g, names = {}) => (g === 'Other (rest)' ? g : dim === 'party' || dim === 'supplier' ? names[g] || tName(g) : dim === 'gsp' ? tGsp(g) : g);
+const nameCell = (name, id) => `${esc(name || id)}${name && name !== id ? ` <span class="muted small">${esc(id)}</span>` : ''}`;
+const absMwh = (v) => mwh(v == null ? null : Math.abs(v));
+
+async function viewVtp(main) {
+  const any = !!(state.vp || state.vu || state.vs);
+  const split = tSplit();
+  main.innerHTML = `
+  ${any ? '<div class="card vtp-head" id="tHead"></div>' : `
+  <details class="card vlp-intro">
+    <summary><b>Virtual Trading Parties in the wholesale market</b>${tip('vtp')} <span class="muted small">Who is moving customers' demand outside the Balancing Mechanism, when, and which suppliers' customers it touches. Click for more.</span></summary>
+    <div class="vlp-body">
+      <p>Under BSC modification <b>P415</b>, a <b>Virtual Trading Party</b> (VTP) can sell flexibility from customers it does not supply in the wholesale market, not only to NESO through the Balancing Mechanism. Like a VLP, it groups sites into <b>secondary BM units</b> (ids starting <code>V__</code>), one per GSP group.</p>
+      <p>Elexon's settlement data says, for every half-hour, how much each VTP unit moved its sites' demand and <b>which supplier's BM units</b> those sites sit in. Each supplier is compensated for the energy it bought for its customers but could not bill (turn-down), priced at the <b>Supplier Sourcing Cost</b> (SSC); for turn-up the payment runs the other way.</p>
+      <ul>
+        <li>Click a VTP for its own page: its units, the suppliers affected and when it trades. Click a unit to see each supplier BM unit it moved, or a supplier to narrow everything to that supplier.</li>
+        <li>Elexon publishes settlement data about five working days after each day, so the latest days are not here yet. Each day is fetched with the latest settlement run published at the time.</li>
+        <li>A party's actions in the Balancing Mechanism are on the VLPs tab; where a VTP also has VLP units there, its page links to them.</li>
+      </ul>
+    </div>
+  </details>`}
+  <div class="grid kpis" id="tKpis"></div>
+  <div class="card">
+    <div class="card-head">
+      <div><h2>Turn-down and turn-up over time${tip('vtpdir')}</h2><div class="sub" id="tTimeNote"></div></div>
+      <div class="controls">
+        <label class="small muted">Measure ${select('tm', Object.entries(TMEAS), state.tm === 'comp' ? 'comp' : 'vol')}${tip('vtpcomp')}</label>
+        <label class="small muted">Split by ${select('tsp', Object.entries(TSPLIT), split)}</label>
+        <button class="btn" id="toggleTable">Table</button>
+      </div>
+    </div>
+    <div class="chart tall" id="tTime"></div>
+    <div id="tTimeTable" hidden></div>
+  </div>
+  <div class="grid cols2">
+    <div class="card">
+      <div class="card-head"><div><h2>Time of day${tip('vtptod')}</h2><div class="sub" id="tTodNote"></div></div></div>
+      <div class="chart" id="tTod"></div>
+    </div>
+    <div class="card">
+      <div class="card-head"><div><h2>Day × settlement period${tip('vtpheat')}</h2><div class="sub">Net volume each half-hour (turn-down less turn-up). Click a day to zoom to it.</div></div></div>
+      <div class="chart" id="tHeat"></div>
+    </div>
+  </div>
+  ${state.vp || state.vu ? '' : `
+  <div class="card" style="margin-top:14px">
+    <div class="card-head"><div><h2>Virtual Trading Parties${tip('vtpparty')}</h2><div class="sub" id="tPartiesNote"></div></div></div>
+    <div id="tParties"></div>
+  </div>`}
+  <div class="grid cols2">
+    ${state.vu ? '' : `<div class="card">
+      <div class="card-head"><div><h2>VTP units${tip('vtpunit')}</h2><div class="sub" id="tUnitsNote"></div></div></div>
+      <div id="tUnits"></div>
+    </div>`}
+    <div class="card">
+      <div class="card-head"><div><h2>Suppliers affected${tip('vtpsupplier')}</h2><div class="sub" id="tSupNote"></div></div></div>
+      <div id="tSup"></div>
+    </div>
+    ${any ? `<div class="card">
+      <div class="card-head"><div><h2>Supplier BM units affected${tip('vtpsunit')}</h2><div class="sub" id="tSunitsNote"></div></div></div>
+      <div id="tSunits"></div>
+    </div>` : ''}
+  </div>`;
+  for (const k of ['tm', 'tsp']) $('#' + k).onchange = (e) => update({ [k]: e.target.value }, true);
+  $('#toggleTable').onclick = () => { const t = $('#tTimeTable'); t.hidden = !t.hidden; $('#tTime').hidden = !t.hidden; $('#toggleTable').textContent = t.hidden ? 'Table' : 'Chart'; if (t.hidden) charts.get($('#tTime'))?.resize(); };
+  aboutData(`<p>Elexon's settlement data for P415: for each settlement period, the volume each VTP unit delivered against each supplier BM unit whose customers it moved, and the volume that supplier is compensated for. Compensation is that volume times the Supplier Sourcing Cost for the period, and over a whole day it adds up to Elexon's own total of VTP compensation cashflow.</p>`, { meta: 'tMeta' });
+  const runs = Object.entries(TMETA.runs || {}).map(([r, n]) => `${r} ${n}`).join(', ');
+  $('#tMeta').textContent = TMETA.max ? `Settlement data held for ${TMETA.n} day${TMETA.n === 1 ? '' : 's'}, ${TMETA.min} to ${TMETA.max} (settlement runs: ${runs}). Fetched with the BM data by the Data tab or bmdash ingest.` : 'No settlement data held yet.';
+  if (any) tHead($('#tHead'));
+  loading($('#tKpis'), () => tKpis($('#tKpis')));
+  loading($('#tTime'), () => tTime($('#tTime'), $('#tTimeTable')));
+  loading($('#tTod'), () => tTod($('#tTod')));
+  loading($('#tHeat'), () => tHeat($('#tHeat')));
+  if ($('#tParties')) loading($('#tParties'), () => tParties($('#tParties')));
+  if ($('#tUnits')) loading($('#tUnits'), () => tUnits($('#tUnits')));
+  loading($('#tSup'), () => tSup($('#tSup')));
+  if ($('#tSunits')) loading($('#tSunits'), () => tSunits($('#tSunits')));
+}
+
+/** The page's subject when one is picked: a VTP, one of its units and/or a supplier, with a way back out of each. */
+function tHead(el) {
+  const lines = [];
+  if (state.vp) {
+    const p = tParty(state.vp) || {};
+    const bm = p.bm_party ? `<a href="#" id="tToVlp">${esc(p.bm_party)} on the VLPs tab: its Balancing Mechanism actions →</a>` : '<span class="muted">No VLP units of its own in the BM data.</span>';
+    lines.push(`<h2>${nameCell(tName(state.vp), state.vp)}</h2><div class="sub vtp-roles">${roleTags(p.roles, true)} ${bm}</div>`);
+  }
+  if (state.vu) lines.push(`<div class="vtp-sel">VTP unit <b>${esc(state.vu)}</b> · ${esc(tGsp(unitGsp(state.vu)))} <button type="button" class="btn small" id="tClearVu">All of ${esc(tName(state.vp || ''))}'s units</button></div>`);
+  if (state.vs) lines.push(`<div class="vtp-sel">Supplier <b>${esc(tName(state.vs))}</b> <span class="muted small">${esc(state.vs)}</span> <button type="button" class="btn small" id="tClearVs">All suppliers</button></div>`);
+  if (!state.vp) lines.push('<div class="vtp-sel"><button type="button" class="btn small" id="tClearVp">All VTPs</button></div>');
+  el.innerHTML = lines.join('');
+  const p = tParty(state.vp);
+  if ($('#tToVlp')) $('#tToVlp').onclick = (e) => { e.preventDefault(); drill({ view: 'vlp', filters: { party: [p.bm_party] }, split: 'party', metric: 'volume' }); };
+  if ($('#tClearVu')) $('#tClearVu').onclick = () => drill({ vu: null, tsp: null });
+  if ($('#tClearVs')) $('#tClearVs').onclick = () => drill({ vs: null });
+  if ($('#tClearVp')) $('#tClearVp').onclick = () => drill({ vp: null, vu: null, tsp: null });
+}
+
+async function tKpis(el) {
+  const s = await api('vtp/summary', tParams());
+  const none = (msg) => { el.innerHTML = `<div class="card" style="grid-column:1/-1"><div class="empty">${msg}</div></div>`; };
+  if (!s.days_held) return none(`No settlement data held for this range. ${TMETA.max ? `It is held from ${fmtDay(TMETA.min)} to ${fmtDay(TMETA.max)}.` : 'The Data tab fetches it with the BM data.'} Elexon publishes it about five working days after each day.`);
+  if (!s.n_vtps) return none('No VTP turn-down or turn-up in this range with this selection.');
+  const net = tComp(s), sel = state.vp || state.vu || state.vs;
+  el.innerHTML = [
+    kpi('Turn-down', mwh(s.down), `${gbp(s.comp_down)} compensation · ${mwh(n0(s.down) / s.days_held)} a day`, 'vtpdown'),
+    kpi('Turn-up', absMwh(s.up), `${gbp(s.comp_up)} compensation · ${mwh(Math.abs(n0(s.up)) / s.days_held)} a day`, 'vtpup'),
+    kpi('Net compensation to suppliers', gbp(net), sel ? `${pct(shareOf(net, s.system_comp))} of all VTP compensation (${gbp(s.system_comp)})` : `Elexon's total: ${gbp(s.system_comp)}`, 'vtpcomp'),
+    kpi('Active VTPs', nf(0).format(s.n_vtps), `${nf(0).format(s.n_units)} VTP unit${s.n_units === 1 ? '' : 's'}`, 'vtpparty'),
+    kpi('Suppliers affected', nf(0).format(s.n_suppliers), `${nf(0).format(s.n_sunits)} supplier BM unit${s.n_sunits === 1 ? '' : 's'}`, 'vtpsupplier'),
+    kpi('Supplier Sourcing Cost', price(s.avg_ssc), 'average over the range: the price compensation is paid at', 'ssc'),
+  ].join('');
+}
+
+/** Turn-down up, turn-up down, per time bucket, optionally split by VTP, unit, supplier or region. */
+async function tTime(el, tableEl) {
+  const bucket = resolveBucket(), split = tSplit(), comp = state.tm === 'comp';
+  const data = await api('vtp/agg', tParams({ bucket, group: split, rank: comp ? 'comp' : 'vol', top: 8 }));
+  for (const [id, n] of Object.entries(data.names || {})) noteVtpName(id, n);
+  const cats = allBuckets(bucket, data.rows), idx = new Map(cats.map((t, i) => [t, i]));
+  const groups = split === 'none' ? ['All'] : orderGroups('vtp_' + split, data.groups);
+  const [dk, uk] = comp ? ['comp_down', 'comp_up'] : ['down', 'up'];
+  const fmt = comp ? gbp : mwh, gap = cats.length <= 70;
+  const series = [];
+  for (const g of groups) for (const [k, part] of [[dk, 'turn-down'], [uk, 'turn-up']]) {
+    const d = new Array(cats.length).fill(null);
+    for (const r of data.rows) if (r.g === g && idx.has(r.t)) d[idx.get(r.t)] = r[k] || null;
+    series.push({ name: split === 'none' ? (part === 'turn-down' ? 'Turn-down' : 'Turn-up') : tLabel(split, g, data.names), _tag: part,
+      type: 'bar', stack: 'a', barMaxWidth: 28, barCategoryGap: cats.length > 200 ? '0%' : '25%',
+      color: split === 'none' ? css(part === 'turn-down' ? '--s1' : '--s2') : colour('vtp_' + split, g),
+      itemStyle: gap ? { borderColor: css('--surface'), borderWidth: 1 } : {}, emphasis: { disabled: true }, data: d });
+  }
+  $('#tTimeNote').textContent = `${comp ? 'Compensation due to suppliers' : 'Volume'}: turn-down (sites using less than they would have) upward, turn-up downward.${split === 'none' ? '' : ` Split by ${TSPLIT[split].toLowerCase()}; turn-up shares its colour.`}`;
+  const o = baseOption();
+  o.xAxis = { ...o.xAxis, type: 'category', data: cats.map((t) => bucketLabel(t, bucket)) };
+  o.yAxis = { ...o.yAxis, type: 'value', axisLabel: { ...o.yAxis.axisLabel, formatter: (v) => fmt(v).replace(' MWh', '') } };
+  o.tooltip.formatter = (ps) => {
+    const items = ps.map((p) => ({ name: p.seriesName + (split !== 'none' ? ` · ${series[p.seriesIndex]._tag}` : ''), value: p.value, color: p.color }));
+    items.sort((a, b) => Math.abs(b.value || 0) - Math.abs(a.value || 0));
+    return tipHtml(ps[0].axisValueLabel, items, fmt, items.reduce((s, i) => s + (i.value || 0), 0)) + clickHint(drillHint(cats[ps[0].dataIndex], bucket));
+  };
+  o.series = series;
+  const c = chart(el);
+  c.setOption(o, true);
+  el.style.cursor = bucket === 'tod' ? 'default' : 'pointer';
+  c.getZr().off('click');
+  c.getZr().on('click', (ev) => {
+    const p = c.convertFromPixel({ seriesIndex: 0 }, [ev.offsetX, ev.offsetY]);
+    const t = cats[p?.[0]];
+    if (t != null && bucket !== 'tod') drillTime(t, bucket);
+  });
+  const rows = cats.map((t, i) => {
+    const row = { t: bucketLabel(t, bucket) };
+    series.forEach((s, j) => { row['s' + j] = s.data[i]; });
+    return row;
+  }).filter((r) => series.some((_, j) => r['s' + j] != null));
+  table(tableEl, [{ key: 't', label: bucket === 'tod' ? 'Time of day' : 'Period' },
+    ...series.map((s, j) => ({ key: 's' + j, label: split === 'none' ? s.name : `${s.name} · ${s._tag}`, num: true, fmt }))], rows, { limit: 400 });
+}
+
+/** A typical day: average turn-down and turn-up per half-hour, against market, system and sourcing prices. */
+async function tTod(el) {
+  const [v, p, s] = await Promise.all([api('vtp/agg', tParams({ bucket: 'tod', group: 'none' })),
+    api('vtp/prices', { from: state.from, to: state.to, bucket: 'tod' }), api('vtp/summary', tParams())]);
+  const n = s.days_held || 1;
+  $('#tTodNote').textContent = `Average per day over the ${n} day${n === 1 ? '' : 's'} held in the range, against prices (right axis).`;
+  const sps = Array.from({ length: 48 }, (_, i) => i + 1);
+  const at = (rows, sp, k) => { const r = rows.find((x) => x.t === sp); return r && r[k] != null ? r[k] : null; };
+  const o = baseOption();
+  o.grid.right = 8;
+  o.xAxis = { ...o.xAxis, type: 'category', data: sps.map(spTime), axisLabel: { ...o.xAxis.axisLabel, interval: 5 } };
+  o.yAxis = [{ ...o.yAxis, type: 'value', axisLabel: { ...o.yAxis.axisLabel, formatter: (x) => mwh(x).replace(' MWh', '') } },
+    { ...o.yAxis, type: 'value', scale: true, splitLine: { show: false }, axisLabel: { ...o.yAxis.axisLabel, formatter: (x) => `£${x}` } }];
+  const bar = { type: 'bar', stack: 'a', barCategoryGap: '20%', emphasis: { disabled: true } };
+  const line = (name, k, col, dash) => ({ name, type: 'line', yAxisIndex: 1, symbol: 'none', color: css(col), lineStyle: { width: dash ? 1.5 : 2, type: dash ? 'dashed' : 'solid' },
+    data: sps.map((sp) => at(p.rows, sp, k)) });
+  o.series = [
+    { ...bar, name: 'Turn-down', color: css('--s1'), data: sps.map((sp) => { const x = at(v.rows, sp, 'down'); return x == null ? null : x / n; }) },
+    { ...bar, name: 'Turn-up', color: css('--s2'), data: sps.map((sp) => { const x = at(v.rows, sp, 'up'); return x == null ? null : x / n; }) },
+    line('Market price', 'mpj', '--s4'), line('System buy price', 'sbp', '--s3'), line('Supplier Sourcing Cost', 'ssc', '--other', true),
+  ];
+  o.tooltip.formatter = (ps) => `<div class="tt"><div class="t">${esc(ps[0].axisValueLabel)}</div>${ps.filter((q) => q.value != null).map((q) =>
+    `<div class="r"><i style="background:${q.color}"></i><span>${esc(q.seriesName)}</span><b>${esc(q.seriesIndex < 2 ? mwh(q.value) : price(q.value))}</b></div>`).join('')}</div>`;
+  chart(el).setOption(o, true);
+}
+
+async function tHeat(el) {
+  const data = await api('vtp/heatmap', tParams());
+  const days = [];
+  for (let d = state.from; d <= state.to; d = addDays(d, 1)) days.push(d);
+  if (days.length > 400) { el.innerHTML = '<div class="empty">Narrow the range to 400 days or fewer to see the half-hourly grid.</div>'; return; }
+  const di = new Map(days.map((d, i) => [d, i]));
+  const pts = data.rows.filter((r) => di.has(r.d)).map((r) => [di.get(r.d), r.sp - 1, tNet(r)]);
+  const vals = pts.map((x) => x[2]).sort((a, b) => a - b);
+  const qn = (q) => vals[Math.min(vals.length - 1, Math.floor(q * vals.length))] ?? 0;
+  const lo = qn(0.01), hi = qn(0.99), signed = lo < 0, M = Math.max(Math.abs(lo), Math.abs(hi)) || 1;
+  const o = baseOption();
+  o.legend.show = false;
+  o.grid = { left: 8, right: 16, top: 8, bottom: 44, containLabel: true };
+  o.tooltip = { ...o.tooltip, trigger: 'item', formatter: (p) => tipHtml(`${fmtDay(days[p.value[0]])} · SP ${p.value[1] + 1} (${spTime(p.value[1] + 1)})`,
+    [{ name: 'Net volume', value: p.value[2], color: p.color }], mwh) + clickHint(drillHint(days[p.value[0]], 'day')) };
+  o.xAxis = { ...o.xAxis, type: 'category', data: days.map((d) => `${+d.slice(8)} ${MON[+d.slice(5, 7) - 1]}`) };
+  o.yAxis = { ...o.yAxis, type: 'category', data: Array.from({ length: 50 }, (_, i) => spTime(i + 1)), inverse: true,
+    axisLabel: { ...o.yAxis.axisLabel, interval: 5 }, splitLine: { show: false }, max: 47 };
+  o.visualMap = { type: 'continuous', orient: 'horizontal', left: 'center', bottom: 0, itemWidth: 10, itemHeight: 160,
+    min: signed ? -M : 0, max: signed ? M : hi || 1, calculable: false, text: [mwh(signed ? M : hi), mwh(signed ? -M : 0)],
+    textStyle: { color: css('--muted'), fontSize: 11 },
+    inRange: { color: signed ? [css('--div-neg'), css('--div-mid'), css('--div-pos')] : [css('--seq-lo'), css('--seq-hi')] } };
+  o.series = [{ type: 'heatmap', data: pts, progressive: 0, itemStyle: days.length <= 45 ? { borderColor: css('--surface'), borderWidth: 1 } : {},
+    emphasis: { itemStyle: { borderColor: css('--ink'), borderWidth: 1 } } }];
+  const c = chart(el);
+  c.setOption(o, true);
+  el.style.cursor = 'pointer';
+  c.on('click', (p) => zoomTo({ from: days[p.value[0]], to: days[p.value[0]], bucket: 'auto' }));
+}
+
+// The tables' shared volume and compensation columns. Turn-up is shown as a positive volume; its compensation stays
+// negative because it flows the other way (from the supplier).
+const T_COLS = [
+  { key: 'down', label: 'Turn-down', num: true, fmt: mwh, tip: 'vtpdown' },
+  { key: 'upa', label: 'Turn-up', num: true, fmt: mwh, tip: 'vtpup' },
+  { key: 'comp', label: 'Compensation', num: true, fmt: (x) => gbp(x), tip: 'vtpcomp' },
+];
+const tRow = (r) => ({ ...r, upa: Math.abs(n0(r.up)), comp: tComp(r), gross: tGross(r) });
+
+async function tParties(el) {
+  const data = await api('vtp/breakdown', tParams({ group: 'party' }));
+  const rows = data.rows.map((r) => { noteVtpName(r.g, r.name); const p = tParty(r.g) || {}; return { ...tRow(r), roles: p.roles, bm: p.bm_party, other: n0(r.delivered) - tNet(r) }; });
+  const active = rows.filter((r) => r.gross > 0).length;
+  $('#tPartiesNote').textContent = `${active} part${active === 1 ? 'y' : 'ies'} with turn-down or turn-up in the range. Click one for its page: its units, the suppliers it affected and when it trades.`;
+  table(el, [
+    { key: 'name', label: 'Party', cls: 'wrap', html: (r) => `${nameCell(r.name, r.g)}<div class="vtp-roles">${roleTags(r.roles)}</div>` },
+    ...T_COLS,
+    { key: 'n_units', label: 'Units', num: true, tip: 'vtpunit' }, { key: 'n_suppliers', label: 'Suppliers', num: true, tip: 'vtpsupplier' },
+    { key: 'n_sunits', label: 'Supplier units', num: true, cls: 'hide-sm', tip: 'vtpsunit' },
+    { key: 'n_periods', label: 'Active periods', num: true, cls: 'hide-sm', tip: 'vtpperiods' },
+    { key: 'other', label: 'Other delivered', num: true, fmt: (x) => (Math.abs(x) < 0.05 ? '–' : mwh(x)), cls: 'hide-sm', tip: 'vtpother' },
+    { key: 'bm', label: 'In the BM', cls: 'hide-sm', html: (r) => (r.bm ? `<a href="#" class="to-vlp" data-bm="${esc(r.bm)}" title="Open ${esc(r.bm)} on the VLPs tab">VLPs tab →</a>` : '<span class="muted">–</span>') },
+  ], rows, { onRow: (r) => drill({ vp: r.g, vu: null, tsp: null }), rowTip: (r) => `Open ${r.name}'s page`, sort: { key: 'gross', desc: true } });
+  el.addEventListener('click', (e) => {  // the VLPs tab link inside a row, rather than the row's own click
+    const a = e.target.closest('a.to-vlp');
+    if (!a) return;
+    e.preventDefault(); e.stopPropagation();
+    drill({ view: 'vlp', filters: { party: [a.dataset.bm] }, split: 'party', metric: 'volume' });
+  }, true);
+}
+
+async function tUnits(el) {
+  const data = await api('vtp/breakdown', tParams({ group: 'unit' }));
+  const rows = data.rows.map((r) => ({ ...tRow(r), gspn: tGsp(r.gsp) })).filter((r) => r.gross > 0 || !state.vp);
+  $('#tUnitsNote').textContent = `${rows.length} unit${rows.length === 1 ? '' : 's'}${state.vp ? ` of ${tName(state.vp)}` : ''}${state.vs ? ` that moved ${tName(state.vs)}'s customers` : ''}. Click one for the supplier BM units it moved.`;
+  table(el, [
+    { key: 'g', label: 'Unit', cls: 'wrap', html: (r) => `${esc(r.g)}${state.vp ? '' : ` <span class="muted small">${esc(r.name || r.party)}</span>`}` },
+    { key: 'gspn', label: 'GSP group', cls: 'hide-sm', tip: 'gspgroup' },
+    ...T_COLS,
+    { key: 'n_suppliers', label: 'Suppliers', num: true, tip: 'vtpsupplier' }, { key: 'n_sunits', label: 'Supplier units', num: true, cls: 'hide-sm', tip: 'vtpsunit' },
+    { key: 'n_periods', label: 'Active periods', num: true, cls: 'hide-sm', tip: 'vtpperiods' },
+  ], rows, { onRow: (r) => drill({ vp: r.party, vu: r.g, tsp: null }), rowTip: (r) => `Open unit ${r.g}: the supplier BM units it moved`, sort: { key: 'gross', desc: true }, limit: 200 });
+}
+
+async function tSup(el) {
+  const data = await api('vtp/breakdown', tParams({ group: 'supplier' }));
+  const rows = data.rows.map((r) => { noteVtpName(r.g, r.name); return tRow(r); }).filter((r) => r.gross > 0);
+  const tot = rows.reduce((s, r) => s + r.comp, 0);
+  for (const r of rows) r.share = tot ? r.comp / tot : null;
+  $('#tSupNote').textContent = `${rows.length} supplier${rows.length === 1 ? '' : 's'} whose customers were moved. ${state.vs ? 'Click it again to show every supplier.' : 'Click one to narrow the tab to its customers.'}`;
+  table(el, [
+    { key: 'name', label: 'Supplier', cls: 'wrap', html: (r) => nameCell(r.name, r.g) },
+    ...T_COLS,
+    { key: 'share', label: 'Share', num: true, fmt: pct, cls: 'hide-sm', tip: 'vtpshare' },
+    { key: 'n_sunits', label: 'Supplier units', num: true, cls: 'hide-sm', tip: 'vtpsunit' },
+    ...(state.vp ? [] : [{ key: 'n_vtps', label: 'VTPs', num: true, tip: 'vtpparty' }]),
+  ], rows, { onRow: (r) => drill({ vs: state.vs === r.g ? null : r.g }), rowCls: (r) => (state.vs === r.g ? 'sel' : ''),
+    rowTip: (r) => (state.vs === r.g ? 'Show every supplier again' : `Narrow the tab to ${r.name}'s customers`), sort: { key: 'gross', desc: true } });
+}
+
+async function tSunits(el) {
+  const data = await api('vtp/breakdown', tParams({ group: 'sunit' }));
+  const rows = data.rows.map((r) => ({ ...tRow(r), gspn: tGsp(unitGsp(r.g) || r.gsp) })).filter((r) => r.gross > 0);
+  $('#tSunitsNote').textContent = `${rows.length} supplier BM unit${rows.length === 1 ? '' : 's'} (2__ ids, one per supplier and GSP group) whose customers were moved.${state.vs ? '' : ' Click one to narrow the tab to that supplier.'}`;
+  table(el, [
+    { key: 'g', label: 'Supplier unit' }, { key: 'name', label: 'Supplier', cls: 'wrap' },
+    { key: 'gspn', label: 'GSP group', cls: 'hide-sm', tip: 'gspgroup' },
+    ...T_COLS,
+    ...(state.vu ? [] : [{ key: 'n_units', label: 'VTP units', num: true, cls: 'hide-sm', tip: 'vtpunit' }]),
+    ...(state.vp ? [] : [{ key: 'n_vtps', label: 'VTPs', num: true, tip: 'vtpparty' }]),
+  ], rows, { onRow: state.vs ? null : (r) => drill({ vs: r.supplier }), rowTip: state.vs ? null : (r) => `Narrow the tab to ${r.name}'s customers`,
+    sort: { key: 'gross', desc: true }, limit: 300 });
+}
+
 let pollTimer = null;
 async function viewData(main) {
   const today = iso(new Date());
   const wasEmpty = !META.days.length;
   main.innerHTML = `
   <div class="card"><h2>Fetch data from Elexon</h2>
-    <div class="sub">Downloads bid/offer volumes and cashflows (four whole-day requests per day), plus acceptance flags, system prices and BSAD. Individual acceptances are fetched live when you open a unit. Days already held are skipped unless they were fetched before the data settled.</div>
+    <div class="sub">Downloads bid/offer volumes and cashflows (four whole-day requests per day), plus acceptance flags, system prices and BSAD. Individual acceptances are fetched live when you open a unit. Days already held are skipped unless they were fetched before the data settled. Elexon's settlement data for the VTPs tab is fetched for the same days, once it is published (about five working days after each day).</div>
     <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-top:12px">
       <label class="small muted">From <input type="date" id="iFrom" value="${META.min ? addDays(META.min, -30) : addDays(today, -29)}"></label>
       <label class="small muted">To <input type="date" id="iTo" value="${today}"></label>
@@ -3898,7 +4251,8 @@ async function viewData(main) {
     const pct = j.total ? Math.round(100 * j.done / j.total) : 100;
     $('#job').innerHTML = `<div class="progress"><div style="width:${pct}%"></div></div>
       <div class="small muted">${j.running ? 'Fetching' : 'Finished'} ${esc(j.start)} to ${esc(j.end)}: ${j.done}/${j.total} days, ${j.requests} requests, ${j.elapsed}s
-      ${j.failed.length ? ` · ${j.failed.length} failed (${esc(j.error)})` : ''}${!j.total && !j.running ? ' · nothing to fetch, all days held' : ''}</div>`;
+      ${j.failed.length ? ` · ${j.failed.length} failed (${esc(j.error)})` : ''}${!j.total && !j.running ? ' · nothing to fetch, all days held' : ''}
+      ${j.vtp_total ? ` · settlement data (VTPs tab) ${j.vtp_done}/${j.vtp_total} days${j.vtp_unpublished?.length ? `, ${j.vtp_unpublished.length} not published yet` : ''}${j.vtp_error ? ` (${esc(j.vtp_error)})` : ''}` : ''}</div>`;
     $('#iGo').disabled = j.running;
   };
   const poll = async () => {
@@ -4036,6 +4390,7 @@ setInterval(watchIngest, 5000);
 
 async function loadMeta() {
   META = await api('meta');
+  await loadTMeta();
   drawCoverage();
 }
 
@@ -4049,6 +4404,7 @@ function drawCoverage() {
     : v === 'remit' ? span('REMIT outages (Elexon)', RMETA, ' (incl. planned ahead)')
     : v === 'interconnectors' ? span('Interconnector trades (Elexon BSAD)', IMETA.trades_through ? { min: IMETA.min, max: IMETA.trades_through } : IMETA, IMETA.flows_through ? ` · flows to ${IMETA.flows_through}` : '')
     : v === 'dfs' ? span('DFS events (NESO)', DMETA)
+    : v === 'vtp' ? span('Settlement data (Elexon)', TMETA)
     : v === 'costs' ? (costData?.through ? `Balancing costs (NESO, Elexon): to ${costData.through}` : 'Balancing costs (NESO, Elexon)')
     : META.days.length ? `BM data (Elexon): ${META.min} to ${META.max} (${META.days.length} days)` : 'No BM data held';
   el.textContent = text;
@@ -4056,8 +4412,8 @@ function drawCoverage() {
 }
 
 /** The date range the current tab has data for: the Constraints and REMIT tabs have their own, separate from the unit data. */
-const extent = () => (state.view === 'constraints' ? CMETA : state.view === 'remit' ? RMETA : ['interconnectors', 'icrev'].includes(state.view) ? IMETA : state.view === 'dfs' ? DMETA : META);
-const ownRange = () => ['constraints', 'remit', 'interconnectors', 'icrev', 'dfs'].includes(state.view);
+const extent = () => (state.view === 'constraints' ? CMETA : state.view === 'remit' ? RMETA : ['interconnectors', 'icrev'].includes(state.view) ? IMETA : state.view === 'dfs' ? DMETA : state.view === 'vtp' ? TMETA : META);
+const ownRange = () => ['constraints', 'remit', 'interconnectors', 'icrev', 'dfs', 'vtp'].includes(state.view);
 
 function drawFilterBar() {
   const E = extent();
@@ -4192,8 +4548,20 @@ const SOURCES = {
     <ul>
       <li>Public data names each unit's VLP and GSP group, not the sites or their suppliers.</li>
       <li>Some secondary BM units are standalone batteries rather than customers' demand; the unit name often gives this away (battery site names), but Elexon does not flag it.</li>
-      <li>Virtual Trading Party (BSC P415) wholesale trades and non-BM services such as the DFS are not BM actions and are not included.</li>
+      <li>Virtual Trading Party (BSC P415) wholesale trades and non-BM services such as the DFS are not BM actions and are not included (P415 trades are on the VTPs tab).</li>
     </ul>${BM_NOTES}`],
+  vtp: ['Elexon settlement data (SAA-I014): supplier compensation by primary and secondary BM unit, settlement period prices, party cashflows; BSC signatories', `
+    <h3>Sources</h3>
+    <ul>
+      <li>Elexon's settlement data API (<code>data.elexon.co.uk/saa/api/v1/i014</code>), report SAA-I014, three files per settlement day: <code>primary-secondary-bm-unit-level</code> (delivered volume and supplier compensation volume per VTP unit, supplier unit and settlement period), <code>settlement-period-level</code> (Supplier Sourcing Cost, market index and system prices, system totals) and <code>party-level</code> (each party's daily compensation cashflows).</li>
+      <li>Party names: Elexon's list of BSC signatories, refreshed weekly; the BM unit reference data where a party is missing from it.</li>
+    </ul>
+    <h3>More detail</h3>
+    <ul>
+      <li>Elexon publishes a day's first settlement run (Interim Information, II) about five working days later, then re-runs it (SF, R1, R2, R3, RF) over the following 14 months as meter data firms up. Each day is fetched once, with the latest run then published; <code>bmdash ingest --force</code> fetches it again.</li>
+      <li>Compensation is the compensation volume times the Supplier Sourcing Cost for the period. Over a day it equals Elexon's system total of VTP compensation cashflow; what suppliers receive in total differs slightly.</li>
+      <li>Rows with neither delivered nor compensation volume are not stored.</li>
+    </ul>`],
   data: ['Elexon Insights Solution (BMRS) API', `
     <h3>Sources</h3>
     <p>This tab fetches Balancing Mechanism data from the ${ELEXON_API}: about seven requests per settlement day (indicative volumes and cashflows for bids and offers, ${ELX('BOALF')} acceptances, ${ELX('DISEBSP')} system prices and ${ELX('DISBSAD')}). Each dataset is stored as one file per settlement day.</p>
@@ -4232,7 +4600,7 @@ function aboutData(html, { title = 'What the data is', meta = null, refresh = nu
 let lastPage = null;
 async function render() {
   readHash();
-  if (!META.days.length && !['data', 'costs', 'constraints', 'remit', 'interconnectors', 'icrev', 'dfs'].includes(state.view)) { state.view = 'data'; }
+  if (!META.days.length && !['data', 'costs', 'constraints', 'remit', 'interconnectors', 'icrev', 'dfs', 'vtp'].includes(state.view)) { state.view = 'data'; }
   const E = extent();
   if (E.max) {
     // REMIT reaches weeks ahead (planned outages), so it opens on the weeks around today rather than at its far end.
@@ -4243,13 +4611,13 @@ async function render() {
   }
   document.querySelectorAll('#nav a').forEach((a) => a.classList.toggle('active', a.dataset.view === (state.view === 'unit' ? 'units' : state.view)));
   $('#nav a.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' }); // phones: the tab row scrolls sideways
-  const noFilters = state.view === 'data' || state.view === 'costs' || (state.view === 'constraints' && !CMETA.max) || (state.view === 'remit' && !RMETA.max) || (['interconnectors', 'icrev'].includes(state.view) && !IMETA.max) || (state.view === 'dfs' && !DMETA.max);
+  const noFilters = state.view === 'data' || state.view === 'costs' || (state.view === 'constraints' && !CMETA.max) || (state.view === 'remit' && !RMETA.max) || (['interconnectors', 'icrev'].includes(state.view) && !IMETA.max) || (state.view === 'dfs' && !DMETA.max) || (state.view === 'vtp' && !TMETA.max);
   $('#filterbar').hidden = noFilters;
   if (!noFilters) drawFilterBar();
   drawZoomTrail();
   drawCoverage();
   drawSources();
-  const page = state.view === 'unit' ? `unit/${state.unit}` : state.view;
+  const page = state.view === 'unit' ? `unit/${state.unit}` : state.view === 'vtp' ? `vtp/${state.vp || ''}/${state.vu || ''}` : state.view;  // a VTP's or unit's page is a page of its own
   const main = $('#main');
   const samePage = page === lastPage;
   if (!samePage && lastPage != null && !pendingReveal) scrollTo(0, 0);  // a new page starts at its top
@@ -4265,6 +4633,7 @@ async function render() {
     else if (state.view === 'icrev') await viewReversals(main);
     else if (state.view === 'dfs') await viewDfs(main);
     else if (state.view === 'vlp') await viewVlp(main);
+    else if (state.view === 'vtp') await viewVtp(main);
     else if (state.view === 'data') await viewData(main);
     else viewOverview(main);
   } catch (e) { console.error(e); main.innerHTML = `<div class="empty">${esc(e.message)}</div>`; }

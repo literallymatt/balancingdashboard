@@ -229,3 +229,10 @@ button.btn.small { padding: 3px 10px; font-size: 12px; }
 .vlp-intro .vlp-body h3 { font-size: 14px; margin: 10px 0 4px; color: var(--ink); }
 .vlp-intro .vlp-body ul { margin: 0; padding-left: 20px; }
 .vlp-intro .vlp-body li { margin: 3px 0; }
+
+/* VTPs tab */
+.vtp-head { margin-bottom: 14px; }
+.vtp-head h2 { margin: 0 0 4px; }
+.vtp-sel { margin-top: 6px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.vtp-roles { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 3px; }
+.role { font-size: 11px; padding: 1px 7px; border-radius: 999px; background: var(--wash); color: var(--ink2); white-space: nowrap; }

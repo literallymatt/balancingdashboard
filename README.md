@@ -33,6 +33,7 @@ versions that match `pyproject.toml`.
 ### Options
 
 `bmdash ingest --from 2025-01-01 --to 2025-12-31` fetches an explicit range; `--force` re-fetches.
+It also fetches Elexon's settlement data for the VTPs tab for the same days, once published (`--no-settlement` skips it).
 The server raises its own open-file limit at start-up and runs at most two queries at a time, because every
 query reads one Parquet file per held day (macOS allows only 256 open files by default, which otherwise gives
 "IO Error: ... Too many open files" once a few months are held).
@@ -258,7 +259,23 @@ SQLite (see "What is stored" below).
   spells group names several ways), average prices by BM unit type (T, E, S, V), a lead-party table, the units and a day x
   settlement-period grid. A collapsible note explains what VLP actions mean for a supplier. Limits: public data does not say
   which supplier's sites are in a VLP's unit; several VLPs register standalone batteries as secondary units; Virtual Trading Party
-  (P415) wholesale trades are not BM actions and are not shown.
+  (P415) wholesale trades are not BM actions and are on the VTPs tab instead. A party that also trades as a VTP gets a link to
+  its VTP page.
+- **VTPs tab** (desktop only: the phone app hides it): wholesale trading by Virtual Trading Parties (BSC modification P415), which
+  sell turn-down or turn-up from sites they do not supply, and the suppliers whose customers they moved. Source: Elexon's
+  settlement data (`data.elexon.co.uk/saa/api/v1/i014`, report SAA-I014), three files per settlement day, fetched by `bmdash
+  ingest` (and the Data tab) for the same days as the BM data: `primary-secondary-bm-unit-level` (per VTP unit, supplier unit and
+  settlement period: delivered volume `qsdiji2` and supplier compensation volume `qcviji2`, positive for turn-down),
+  `settlement-period-level` (Supplier Sourcing Cost, market and system prices) and `party-level` (daily compensation cashflows).
+  Compensation is the compensation volume times the SSC; over a day it equals Elexon's own total of VTP compensation cashflow
+  (`scvj`). Party names come from Elexon's list of BSC signatories, re-read weekly. Settlement data is published about five working
+  days after the day, so the latest days stay missing until a later ingest; each day is fetched once with the latest settlement
+  run then published (II, then SF, R1 ... RF over the following 14 months), and `--force` fetches it again; `--no-settlement`
+  skips it. About 7 MB of downloads and 27,000 stored rows per day. The tab lists the VTPs (turn-down, turn-up, compensation, how
+  many units and suppliers each reached), with the time chart, a time-of-day profile against market, system and sourcing prices
+  and a day x settlement-period grid. Click a VTP for its page (its units and the suppliers it affected), a unit for the supplier
+  BM units it moved, and a supplier to narrow any of these to that supplier's customers. Stored in `data/vtp/`, `data/vtp_sp/`,
+  `data/vtp_party/` (one file per day) and `data/vtp_parties.parquet`; code in `vtp.py`.
 - **Instruction replay**: on a unit's page, the Day detail card can replay NESO's instructions
   for the day in the order they were issued (plays and loops on its own by default; pause, step,
   slider, and a Loop toggle; reduced-motion users get the final state), showing the unit's plan

@@ -13,7 +13,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import costs, ingest, remit, store
+from . import costs, ingest, remit, store, vtp
 from .elexon import Elexon
 
 STATIC = Path(__file__).parent / "static"
@@ -859,6 +859,126 @@ def dfs_bids(event: str):
              "WHERE event = ? ORDER BY sp, price, unit", [event])
     caps = q("SELECT sp, zone, cap_mw FROM dfs_cap WHERE event = ? ORDER BY sp, zone", [event])
     return {"hh": _clean(hh), "bids": bids, "caps": caps}
+
+
+# ---------------------------------------------------------------- VTPs tab (settlement data, see vtp.py)
+
+# Every row of the CTE is one secondary unit x primary (supplier) unit x settlement period, with both parties named.
+VTP_BASE = """
+SELECT v.settlement_date, v.sp, v.sec_unit, v.sec_party, v.pri_unit, v.pri_party, v.gsp, v.qsd, v.qcv, v.comp,
+       coalesce(sn.name, v.sec_party) AS sec_name, coalesce(pn.name, v.pri_party) AS pri_name
+FROM vtp v LEFT JOIN party_names sn ON sn.party_id = v.sec_party LEFT JOIN party_names pn ON pn.party_id = v.pri_party
+"""
+VTP_DIMS = {"party": "sec_party", "unit": "sec_unit", "supplier": "pri_party", "sunit": "pri_unit", "gsp": "gsp"}
+VTP_GROUPS = {**VTP_DIMS, "direction": "CASE WHEN qcv >= 0 THEN 'down' ELSE 'up' END"}
+VTP_MEASURES = """
+    sum(qcv) FILTER (qcv > 0) AS down, sum(qcv) FILTER (qcv < 0) AS up,
+    sum(comp) FILTER (qcv > 0) AS comp_down, sum(comp) FILTER (qcv < 0) AS comp_up,
+    sum(qsd) AS delivered
+"""
+
+
+def vtp_filters(start: date = Query(alias="from"), end: date = Query(alias="to"), party: str | None = None,
+                unit: str | None = None, supplier: str | None = None, sunit: str | None = None,
+                gsp: str | None = None) -> Filters:
+    f = Filters(start, end)
+    for dim, raw in (("party", party), ("unit", unit), ("supplier", supplier), ("sunit", sunit), ("gsp", gsp)):
+        if raw:
+            vals = [v for v in raw.split("|") if v]
+            f.where.append(f"{VTP_DIMS[dim]} IN ({','.join('?' * len(vals))})")
+            f.params += vals
+    return f
+
+
+@app.get("/api/vtp/meta")
+def vtp_meta():
+    held = vtp.held()
+    runs = q("SELECT run, count(DISTINCT settlement_date) AS n FROM vtp_sp GROUP BY run ORDER BY run")
+    # Every secondary party held, with its BM lead party name when it also has VLP units in the BM (for links).
+    parties = q(f"""SELECT sec_party AS id, any_value(sec_name) AS name,
+                    (SELECT any_value(u.lead_party) FROM units u WHERE u.lead_party_id = sec_party AND u.bm_unit_type = 'V') AS bm_party,
+                    (SELECT roles FROM party_names p WHERE p.party_id = sec_party) AS roles,
+                    bool_or(qcv <> 0) AS active
+                    FROM ({VTP_BASE}) GROUP BY sec_party""")
+    return {"min": held[0] if held else None, "max": held[-1] if held else None, "n": len(held),
+            "runs": {r["run"]: r["n"] for r in runs}, "parties": parties}
+
+
+@app.get("/api/vtp/summary")
+def vtp_summary(f: Filters = Depends(vtp_filters)):
+    row = q(f"""WITH f AS ({VTP_BASE}) SELECT {VTP_MEASURES},
+                count(DISTINCT sec_party) FILTER (qcv <> 0) AS n_vtps, count(DISTINCT sec_unit) FILTER (qcv <> 0) AS n_units,
+                count(DISTINCT pri_party) FILTER (qcv <> 0) AS n_suppliers, count(DISTINCT pri_unit) FILTER (qcv <> 0) AS n_sunits,
+                count(DISTINCT settlement_date) AS n_days FROM f WHERE {f.sql}""", f.params)[0]
+    row.update(q("""SELECT count(DISTINCT settlement_date) AS days_held, sum(scvj) AS system_comp,
+                    avg(ssc) AS avg_ssc FROM vtp_sp WHERE settlement_date BETWEEN ? AND ?""", f.params[:2])[0])
+    return row
+
+
+@app.get("/api/vtp/agg")
+def vtp_agg(f: Filters = Depends(vtp_filters), bucket: str = "day", group: str = "none", top: int = 8, rank: str = "vol"):
+    """Time-bucketed turn-down and turn-up (and their compensation), optionally split; the tail folds into 'Other'."""
+    if bucket not in BUCKETS or (group != "none" and group not in VTP_GROUPS):
+        raise HTTPException(400, "bad bucket or group")
+    b = BUCKETS[bucket]
+    names = {}
+    if group == "none":
+        gexpr, params, keep, folded = "'All'", f.params, ["All"], False
+    else:
+        g = VTP_GROUPS[group]
+        m = "comp" if rank == "comp" else "qcv"
+        ranked = q(f"""WITH f AS ({VTP_BASE}) SELECT {g} AS g, sum(abs({m})) AS m,
+                       any_value(CASE '{group}' WHEN 'party' THEN sec_name WHEN 'supplier' THEN pri_name ELSE NULL END) AS name
+                       FROM f WHERE {f.sql} GROUP BY ALL HAVING sum(abs(qcv)) > 0 ORDER BY m DESC""", f.params)
+        names = {r["g"]: r["name"] for r in ranked if r["name"]}
+        keep = [r["g"] for r in ranked[:top]]
+        folded = len(ranked) > top
+        if folded:
+            gexpr, params = f"CASE WHEN {g} IN ({','.join('?' * len(keep))}) THEN {g} ELSE 'Other (rest)' END", keep + f.params
+        else:
+            gexpr, params = g, f.params
+    rows = q(f"WITH f AS ({VTP_BASE}) SELECT {b} AS t, {gexpr} AS g, {VTP_MEASURES} FROM f "
+             f"WHERE {f.sql} GROUP BY ALL ORDER BY t", params)
+    return {"rows": _clean(rows), "groups": keep + (["Other (rest)"] if folded else []), "names": names}
+
+
+@app.get("/api/vtp/prices")
+def vtp_prices(start: date = Query(alias="from"), end: date = Query(alias="to"), bucket: str = "day"):
+    """Supplier Sourcing Cost (the price compensation is paid at), market and system prices per bucket."""
+    if bucket not in BUCKETS:
+        raise HTTPException(400, "bad bucket")
+    rows = q(f"""SELECT {BUCKETS[bucket]} AS t, avg(ssc) AS ssc, avg(mpj) AS mpj, avg(sbp) AS sbp
+                 FROM vtp_sp WHERE settlement_date BETWEEN ? AND ? GROUP BY ALL ORDER BY t""", [start, end])
+    return {"rows": _clean(rows)}
+
+
+@app.get("/api/vtp/heatmap")
+def vtp_heatmap(f: Filters = Depends(vtp_filters)):
+    rows = q(f"WITH f AS ({VTP_BASE}) SELECT settlement_date AS d, sp, {VTP_MEASURES} FROM f "
+             f"WHERE {f.sql} GROUP BY ALL ORDER BY d, sp", f.params)
+    return {"rows": _clean(rows)}
+
+
+@app.get("/api/vtp/breakdown")
+def vtp_breakdown(f: Filters = Depends(vtp_filters), group: str = "party", limit: int = 1000):
+    """One row per VTP (party), VTP unit (unit), supplier (supplier) or supplier unit (sunit), with how widely it reached."""
+    if group not in VTP_DIMS:
+        raise HTTPException(400, "bad group")
+    extra = {
+        "party": "any_value(sec_name) AS name, count(DISTINCT sec_unit) FILTER (qcv <> 0) AS n_units, "
+                 "count(DISTINCT pri_party) FILTER (qcv <> 0) AS n_suppliers, count(DISTINCT pri_unit) FILTER (qcv <> 0) AS n_sunits",
+        "unit": "any_value(sec_party) AS party, any_value(sec_name) AS name, any_value(gsp) AS gsp, "
+                "count(DISTINCT pri_party) FILTER (qcv <> 0) AS n_suppliers, count(DISTINCT pri_unit) FILTER (qcv <> 0) AS n_sunits",
+        "supplier": "any_value(pri_name) AS name, count(DISTINCT pri_unit) FILTER (qcv <> 0) AS n_sunits, "
+                    "count(DISTINCT sec_party) FILTER (qcv <> 0) AS n_vtps, count(DISTINCT sec_unit) FILTER (qcv <> 0) AS n_units",
+        "sunit": "any_value(pri_party) AS supplier, any_value(pri_name) AS name, any_value(gsp) AS gsp, "
+                 "count(DISTINCT sec_party) FILTER (qcv <> 0) AS n_vtps, count(DISTINCT sec_unit) FILTER (qcv <> 0) AS n_units",
+    }[group]
+    rows = q(f"""WITH f AS ({VTP_BASE}) SELECT {VTP_DIMS[group]} AS g, {VTP_MEASURES}, {extra},
+                 count(DISTINCT (settlement_date, sp)) FILTER (qcv <> 0) AS n_periods
+                 FROM f WHERE {f.sql} GROUP BY ALL
+                 ORDER BY coalesce(down, 0) - coalesce(up, 0) DESC, abs(delivered) DESC LIMIT {int(limit)}""", f.params)
+    return {"rows": rows}
 
 
 COSTS_JOB = {"running": False}

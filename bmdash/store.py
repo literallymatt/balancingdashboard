@@ -183,4 +183,6 @@ def connect() -> duckdb.DuckDBPyConnection:
     dfs.ensure_layout()
     for name, path in (("dfs_hh", dfs.HH_PATH), ("dfs_bid", dfs.BID_PATH), ("dfs_cap", dfs.CAP_PATH)):
         con.execute(f"CREATE VIEW {name} AS SELECT * FROM read_parquet('{path.as_posix()}')")
+    from . import vtp  # VTPs tab: settlement data (see vtp.py)
+    vtp.connect(con)
     return con
