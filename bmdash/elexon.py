@@ -80,6 +80,14 @@ class Elexon:
 
     async def get(self, path: str, params=None) -> list[dict]:
         """GET a path and return its list of records ([] when Elexon has no data)."""
+        r = await self.response(path, params)
+        if r is None:
+            return []
+        body = r.json()
+        return body["data"] if isinstance(body, dict) else body
+
+    async def response(self, path: str, params=None, missing: tuple[int, ...] = (404,)) -> httpx.Response | None:
+        """GET a path (or a full URL, e.g. Elexon's settlement API) with retries; None when the status is in `missing`."""
         last: Exception | None = None
         for attempt in range(self._retries):
             hung = False
@@ -93,10 +101,9 @@ class Elexon:
                     r = None
             if r is not None:
                 if r.status_code == 200:
-                    body = r.json()
-                    return body["data"] if isinstance(body, dict) else body
-                if r.status_code == 404:
-                    return []
+                    return r
+                if r.status_code in missing:
+                    return None
                 if r.status_code not in RETRY_STATUS:
                     raise RuntimeError(f"Elexon {r.status_code} for {path}: {r.text[:300]}")
                 last = RuntimeError(f"Elexon {r.status_code} for {path}")

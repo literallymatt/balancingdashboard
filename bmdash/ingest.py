@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-from . import store
+from . import store, vtp
 from .elexon import Elexon
 
 LONDON = ZoneInfo("Europe/London")
@@ -251,6 +251,11 @@ class Job:
     finished_at: float = 0.0
     last: str = ""
     error: str = ""
+    # Settlement data for the VTPs tab (see vtp.py), fetched after the BM data for the same days.
+    vtp_total: int = 0
+    vtp_done: int = 0
+    vtp_unpublished: list[str] = field(default_factory=list)
+    vtp_error: str = ""
 
     def as_dict(self) -> dict:
         d = dict(self.__dict__)
@@ -259,10 +264,12 @@ class Job:
 
 
 async def run(a: date, b: date, *, force: bool = False, concurrency: int = 16,
-              parallel_days: int = 8, job: Job | None = None, on_day=None) -> Job:
+              parallel_days: int = 8, job: Job | None = None, on_day=None, settlement: bool = True,
+              on_vtp_day=None) -> Job:
     job = job or Job()
     job.__dict__.update(start=a.isoformat(), end=b.isoformat(), running=True, done=0, failed=[],
-                        rows=0, requests=0, error="", started_at=time.time(), finished_at=0.0, last="")
+                        rows=0, requests=0, error="", started_at=time.time(), finished_at=0.0, last="",
+                        vtp_total=0, vtp_done=0, vtp_unpublished=[], vtp_error="")
     store.ensure_layout()
     days = days_needed(a, b, force)
     days.sort(reverse=True)  # newest first: the most useful data lands first
@@ -291,6 +298,9 @@ async def run(a: date, b: date, *, force: bool = False, concurrency: int = 16,
                         job.requests = api.requests
 
             await asyncio.gather(*(one(d) for d in days))
+            if settlement:
+                await vtp.run(api, daterange(a, min(b, datetime.now(LONDON).date())), force=force, job=job, on_day=on_vtp_day)
+                job.requests = api.requests
     finally:
         job.running = False
         job.finished_at = time.time()
