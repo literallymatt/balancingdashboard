@@ -765,7 +765,7 @@ const GLOSS = {
   vlptype: ['BM unit types', 'Elexon types every BM unit: T (transmission-connected), E (embedded in a distribution network), S (supplier BM units, ids 2__), V (VLP secondary BM units, V__), I (interconnectors). The chart compares their volume-weighted average accepted offer and bid prices; VLP units are drawn solid.'],
   vtp: ['Virtual Trading Party (VTP)', 'A BSC party that trades flexibility from sites it does not supply in the wholesale market, introduced by BSC modification P415. Like a Virtual Lead Party it groups its customers\' meters into secondary BM units (ids V__), one per GSP group; many parties hold both roles. Settlement then moves the energy between it and each affected supplier, and compensates the supplier.'],
   vtpdir: ['Turn-down and turn-up', 'Turn-down: the VTP\'s sites used less electricity (or exported more) than they would have, so their supplier bought energy it cannot bill; Elexon\'s supplier compensation volume is positive. Turn-up is the reverse: the sites used more, and the volume is negative.'],
-  vtpcomp: ['Compensation', 'What the supplier is due for the energy its customers did not take: the compensation volume times the Supplier Sourcing Cost for that half-hour. Turn-down pays the supplier; turn-up comes out negative, a payment the other way. Summed over a day it equals Elexon\'s total VTP compensation cashflow.'],
+  vtpcomp: ['Compensation', 'What the supplier is due for the energy its customers did not take: the compensation volume times the Supplier Sourcing Cost for that half-hour. Turn-down pays the supplier; turn-up comes out negative, a payment the other way. The VTP does not pay it: suppliers are paid from a pot mutualised across BSC parties, so the VTP faces no cost that depends on when it turns demand down. Summed over a day it equals Elexon\'s system total of this compensation (scvj).'],
   vtpdown: ['Turn-down volume', 'Elexon\'s supplier compensation volume where it is positive: energy the VTP\'s sites did not use, which their supplier had bought.'],
   vtpup: ['Turn-up volume', 'Elexon\'s supplier compensation volume where it is negative: extra energy the VTP\'s sites used, shown here as a positive volume.'],
   ssc: ['Supplier Sourcing Cost (SSC)', 'The price, per MWh, at which suppliers are compensated for volume a VTP moves. Elexon publishes it with each settlement period; the time-of-day chart sets it against the market price.'],
@@ -776,6 +776,10 @@ const GLOSS = {
   vtpsupplier: ['Suppliers affected', 'The suppliers whose customers a VTP moved, named from the primary BM units the settlement data assigns its volume to. The compensation column is what each is due.'],
   vtpsunit: ['Supplier BM units', 'Primary BM units (ids 2__): a supplier\'s customers in one GSP group. Settlement assigns each VTP unit\'s volume to the supplier units its sites belong to.'],
   vtpshare: ['Share', 'This supplier\'s share of the net compensation shown in the table.'],
+  vtpcapture: ['Capture price', 'The market index price weighted by turn-down volume: the average price of the energy the VTP sold, if it sold each MWh at that half-hour\'s market price. Compare it with the plain average market price over the same range: a VTP that dispatches whenever its load is available captures about the average, one that targets expensive half-hours captures more. Household demand itself is highest at pricey times, so some premium comes from the load shape alone.'],
+  vtppremium: ['vs average', 'Capture price minus the average market index price over all half-hours in the range.'],
+  vtppeak: ['Turn-down at the peak', 'Share of turn-down in 16:00–19:00 (settlement periods 33–38; an hour out on clock-change days), the usual evening peak. Those three hours are 12.5% of the day, so turn-down spread evenly would put 12.5% there.'],
+  vtphi: ['Priciest 25%', 'Share of turn-down in the half-hours whose market index price was in the top quarter of the range. Turn-down that ignored price would put about 25% there.'],
   vtpperiods: ['Active periods', 'Half-hours with any turn-down or turn-up.'],
   vtpother: ['Other delivered', 'Volume Elexon records as delivered by the party\'s units with no supplier compensation volume against it. In the settlement data this is mostly Balancing Mechanism actions by VLP units, which are on the VLPs tab.'],
   amendment: ['Amendment', 'Whether the record is the original acceptance (ORI) or a later change to an earlier one, for example an update or deletion.'],
@@ -3923,6 +3927,7 @@ const tSplit = () => (TSPLIT[state.tsp] ? state.tsp : state.vs ? (state.vu ? 'no
 const tLabel = (dim, g, names = {}) => (g === 'Other (rest)' ? g : dim === 'party' || dim === 'supplier' ? names[g] || tName(g) : dim === 'gsp' ? tGsp(g) : g);
 const nameCell = (name, id) => `${esc(name || id)}${name && name !== id ? ` <span class="muted small">${esc(id)}</span>` : ''}`;
 const absMwh = (v) => mwh(v == null ? null : Math.abs(v));
+const signedPrice = (v) => (v == null || !isFinite(v) ? '–' : `${v >= 0 ? '+' : '−'}£${nf(2).format(Math.abs(v))}/MWh`);
 
 async function viewVtp(main) {
   const any = !!(state.vp || state.vu || state.vs);
@@ -3933,7 +3938,8 @@ async function viewVtp(main) {
     <summary><b>Virtual Trading Parties in the wholesale market</b>${tip('vtp')} <span class="muted small">Who is moving customers' demand outside the Balancing Mechanism, when, and which suppliers' customers it touches. Click for more.</span></summary>
     <div class="vlp-body">
       <p>Under BSC modification <b>P415</b>, a <b>Virtual Trading Party</b> (VTP) can sell flexibility from customers it does not supply in the wholesale market, not only to NESO through the Balancing Mechanism. Like a VLP, it groups sites into <b>secondary BM units</b> (ids starting <code>V__</code>), one per GSP group.</p>
-      <p>Elexon's settlement data says, for every half-hour, how much each VTP unit moved its sites' demand and <b>which supplier's BM units</b> those sites sit in. Each supplier is compensated for the energy it bought for its customers but could not bill (turn-down), priced at the <b>Supplier Sourcing Cost</b> (SSC); for turn-up the payment runs the other way.</p>
+      <p>Elexon's settlement data says, for every half-hour, how much each VTP unit moved its sites' demand and <b>which supplier's BM units</b> those sites sit in. Each supplier is compensated for the energy it bought for its customers but could not bill (turn-down), priced at the <b>Supplier Sourcing Cost</b> (SSC); for turn-up the payment runs the other way. The VTP does not pay this itself: it comes from a pot mutualised across BSC parties, so what a VTP earns depends on the volume it delivers, not on when.</p>
+      <p>The capture price and peak measures show how far each VTP's turn-down follows price: against the average market price, and against what turn-down spread evenly through the day would give.</p>
       <ul>
         <li>Click a VTP for its own page: its units, the suppliers affected and when it trades. Click a unit to see each supplier BM unit it moved, or a supplier to narrow everything to that supplier.</li>
         <li>Elexon publishes settlement data about five working days after each day, so the latest days are not here yet. Each day is fetched with the latest settlement run published at the time.</li>
@@ -4030,6 +4036,8 @@ async function tKpis(el) {
     kpi('Net compensation to suppliers', gbp(net), sel ? `${pct(shareOf(net, s.system_comp))} of all VTP compensation (${gbp(s.system_comp)})` : `Elexon's total: ${gbp(s.system_comp)}`, 'vtpcomp'),
     kpi('Active VTPs', nf(0).format(s.n_vtps), `${nf(0).format(s.n_units)} VTP unit${s.n_units === 1 ? '' : 's'}`, 'vtpparty'),
     kpi('Suppliers affected', nf(0).format(s.n_suppliers), `${nf(0).format(s.n_sunits)} supplier BM unit${s.n_sunits === 1 ? '' : 's'}`, 'vtpsupplier'),
+    kpi('Turn-down capture price', price(s.capture), `${signedPrice(n0(s.capture) - n0(s.avg_mpj))} against the average market price (${price(s.avg_mpj)})`, 'vtpcapture'),
+    kpi('Turn-down at the peak', pct(s.peak_share), `16:00–19:00, 12.5% of the day · ${pct(s.hi_share)} in the priciest quarter of half-hours (flat: 25%)`, 'vtppeak'),
     kpi('Supplier Sourcing Cost', price(s.avg_ssc), 'average over the range: the price compensation is paid at', 'ssc'),
   ].join('');
 }
@@ -4147,15 +4155,19 @@ const tRow = (r) => ({ ...r, upa: Math.abs(n0(r.up)), comp: tComp(r), gross: tGr
 
 async function tParties(el) {
   const data = await api('vtp/breakdown', tParams({ group: 'party' }));
-  const rows = data.rows.map((r) => { noteVtpName(r.g, r.name); const p = tParty(r.g) || {}; return { ...tRow(r), roles: p.roles, bm: p.bm_party, other: n0(r.delivered) - tNet(r) }; });
+  const rows = data.rows.map((r) => { noteVtpName(r.g, r.name); const p = tParty(r.g) || {};
+    return { ...tRow(r), roles: p.roles, bm: p.bm_party, other: n0(r.delivered) - tNet(r), premium: r.capture == null ? null : r.capture - n0(data.avg_mpj) }; });
   const active = rows.filter((r) => r.gross > 0).length;
-  $('#tPartiesNote').textContent = `${active} part${active === 1 ? 'y' : 'ies'} with turn-down or turn-up in the range. Click one for its page: its units, the suppliers it affected and when it trades.`;
+  $('#tPartiesNote').textContent = `${active} part${active === 1 ? 'y' : 'ies'} with turn-down or turn-up in the range. Average market price ${price(data.avg_mpj)}: a VTP that turns down whenever its load is there captures about that, with about 12.5% of its turn-down at the 16:00–19:00 peak and 25% in the priciest quarter of half-hours. Click one for its page.`;
   table(el, [
     { key: 'name', label: 'Party', cls: 'wrap', html: (r) => `${nameCell(r.name, r.g)}<div class="vtp-roles">${roleTags(r.roles)}</div>` },
     ...T_COLS,
+    { key: 'capture', label: 'Capture price', num: true, fmt: price, tip: 'vtpcapture' },
+    { key: 'premium', label: 'vs average', num: true, fmt: signedPrice, cls: 'hide-sm', tip: 'vtppremium' },
+    { key: 'peak_share', label: 'At the peak', num: true, fmt: pct, cls: 'hide-sm', tip: 'vtppeak' },
+    { key: 'hi_share', label: 'Priciest 25%', num: true, fmt: pct, cls: 'hide-sm', tip: 'vtphi' },
     { key: 'n_units', label: 'Units', num: true, tip: 'vtpunit' }, { key: 'n_suppliers', label: 'Suppliers', num: true, tip: 'vtpsupplier' },
     { key: 'n_sunits', label: 'Supplier units', num: true, cls: 'hide-sm', tip: 'vtpsunit' },
-    { key: 'n_periods', label: 'Active periods', num: true, cls: 'hide-sm', tip: 'vtpperiods' },
     { key: 'other', label: 'Other delivered', num: true, fmt: (x) => (Math.abs(x) < 0.05 ? '–' : mwh(x)), cls: 'hide-sm', tip: 'vtpother' },
     { key: 'bm', label: 'In the BM', cls: 'hide-sm', html: (r) => (r.bm ? `<a href="#" class="to-vlp" data-bm="${esc(r.bm)}" title="Open ${esc(r.bm)} on the VLPs tab">VLPs tab →</a>` : '<span class="muted">–</span>') },
   ], rows, { onRow: (r) => drill({ vp: r.g, vu: null, tsp: null }), rowTip: (r) => `Open ${r.name}'s page`, sort: { key: 'gross', desc: true } });

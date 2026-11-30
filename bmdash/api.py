@@ -866,9 +866,26 @@ def dfs_bids(event: str):
 # Every row of the CTE is one secondary unit x primary (supplier) unit x settlement period, with both parties named.
 VTP_BASE = """
 SELECT v.settlement_date, v.sp, v.sec_unit, v.sec_party, v.pri_unit, v.pri_party, v.gsp, v.qsd, v.qcv, v.comp,
-       coalesce(sn.name, v.sec_party) AS sec_name, coalesce(pn.name, v.pri_party) AS pri_name
+       coalesce(sn.name, v.sec_party) AS sec_name, coalesce(pn.name, v.pri_party) AS pri_name, s.mpj
 FROM vtp v LEFT JOIN party_names sn ON sn.party_id = v.sec_party LEFT JOIN party_names pn ON pn.party_id = v.pri_party
+LEFT JOIN vtp_sp s ON s.settlement_date = v.settlement_date AND s.sp = v.sp
 """
+# How price-led the turn-down is. The capture price is the market index price weighted by turn-down volume, to set against
+# the plain average market price over the same half-hours; the peak is 16:00-19:00 (settlement periods 33-38, an hour out on
+# clock-change days); the priciest quarter is the half-hours whose market price is in the top 25% of the range. A VTP that
+# dispatches whenever load is there captures about the average price, with about 12.5% of its turn-down in the peak and 25%
+# in the priciest quarter. The ? is the range's 75th-percentile market price (see _price_stats).
+VTP_TIMING = """
+    sum(qcv * mpj) FILTER (qcv > 0 AND mpj IS NOT NULL) / nullif(sum(qcv) FILTER (qcv > 0 AND mpj IS NOT NULL), 0) AS capture,
+    sum(qcv) FILTER (qcv > 0 AND sp BETWEEN 33 AND 38) / nullif(sum(qcv) FILTER (qcv > 0), 0) AS peak_share,
+    sum(qcv) FILTER (qcv > 0 AND mpj >= ?) / nullif(sum(qcv) FILTER (qcv > 0 AND mpj IS NOT NULL), 0) AS hi_share
+"""
+
+
+def _price_stats(start: date, end: date) -> dict:
+    """The average market index price over the range's half-hours, and its 75th percentile."""
+    return q("""SELECT avg(mpj) AS avg_mpj, quantile_cont(mpj, 0.75) AS mpj_q75 FROM vtp_sp
+                WHERE settlement_date BETWEEN ? AND ? AND mpj IS NOT NULL""", [start, end])[0]
 VTP_DIMS = {"party": "sec_party", "unit": "sec_unit", "supplier": "pri_party", "sunit": "pri_unit", "gsp": "gsp"}
 VTP_GROUPS = {**VTP_DIMS, "direction": "CASE WHEN qcv >= 0 THEN 'down' ELSE 'up' END"}
 VTP_MEASURES = """
@@ -906,10 +923,12 @@ def vtp_meta():
 
 @app.get("/api/vtp/summary")
 def vtp_summary(f: Filters = Depends(vtp_filters)):
-    row = q(f"""WITH f AS ({VTP_BASE}) SELECT {VTP_MEASURES},
+    px = _price_stats(*f.params[:2])
+    row = q(f"""WITH f AS ({VTP_BASE}) SELECT {VTP_MEASURES}, {VTP_TIMING},
                 count(DISTINCT sec_party) FILTER (qcv <> 0) AS n_vtps, count(DISTINCT sec_unit) FILTER (qcv <> 0) AS n_units,
                 count(DISTINCT pri_party) FILTER (qcv <> 0) AS n_suppliers, count(DISTINCT pri_unit) FILTER (qcv <> 0) AS n_sunits,
-                count(DISTINCT settlement_date) AS n_days FROM f WHERE {f.sql}""", f.params)[0]
+                count(DISTINCT settlement_date) AS n_days FROM f WHERE {f.sql}""", [px["mpj_q75"], *f.params])[0]
+    row.update(px)
     row.update(q("""SELECT count(DISTINCT settlement_date) AS days_held, sum(scvj) AS system_comp,
                     avg(ssc) AS avg_ssc FROM vtp_sp WHERE settlement_date BETWEEN ? AND ?""", f.params[:2])[0])
     return row
@@ -974,11 +993,13 @@ def vtp_breakdown(f: Filters = Depends(vtp_filters), group: str = "party", limit
         "sunit": "any_value(pri_party) AS supplier, any_value(pri_name) AS name, any_value(gsp) AS gsp, "
                  "count(DISTINCT sec_party) FILTER (qcv <> 0) AS n_vtps, count(DISTINCT sec_unit) FILTER (qcv <> 0) AS n_units",
     }[group]
-    rows = q(f"""WITH f AS ({VTP_BASE}) SELECT {VTP_DIMS[group]} AS g, {VTP_MEASURES}, {extra},
+    px = _price_stats(*f.params[:2])
+    rows = q(f"""WITH f AS ({VTP_BASE}) SELECT {VTP_DIMS[group]} AS g, {VTP_MEASURES}, {VTP_TIMING}, {extra},
                  count(DISTINCT (settlement_date, sp)) FILTER (qcv <> 0) AS n_periods
                  FROM f WHERE {f.sql} GROUP BY ALL
-                 ORDER BY coalesce(down, 0) - coalesce(up, 0) DESC, abs(delivered) DESC LIMIT {int(limit)}""", f.params)
-    return {"rows": rows}
+                 ORDER BY coalesce(down, 0) - coalesce(up, 0) DESC, abs(delivered) DESC LIMIT {int(limit)}""",
+             [px["mpj_q75"], *f.params])
+    return {"rows": rows, **px}
 
 
 COSTS_JOB = {"running": False}
