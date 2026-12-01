@@ -9,6 +9,11 @@ from . import ingest
 
 
 def main() -> None:
+    # Verify HTTPS against the operating system's certificate store rather than
+    # certifi's bundle, so a corporate TLS-inspecting proxy's CA is trusted.
+    import truststore
+    truststore.inject_into_ssl()
+
     p = argparse.ArgumentParser(prog="bmdash")
     sub = p.add_subparsers(dest="cmd", required=True)
 
