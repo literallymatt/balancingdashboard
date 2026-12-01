@@ -28,6 +28,7 @@ import time
 from datetime import date, datetime
 
 import pyarrow as pa
+import pyarrow.parquet as pq
 
 from . import store
 from .elexon import Elexon
@@ -44,7 +45,7 @@ SCHEMAS = {
     "vtp": pa.schema([("settlement_date", D), ("sp", I16), ("sec_unit", S), ("sec_party", S), ("pri_unit", S),
                       ("pri_party", S), ("gsp", S), ("qsd", F), ("qcv", F), ("comp", F), ("run", S)]),
     "vtp_sp": pa.schema([("settlement_date", D), ("sp", I16), ("ssc", F), ("sbp", F), ("ssp", F), ("mpj", F),
-                         ("qcvj", F), ("sccj", F), ("scvj", F), ("run", S)]),
+                         ("qcvj", F), ("sccj", F), ("scvj", F), ("demand", F), ("run", S)]),
     "vtp_party": pa.schema([("settlement_date", D), ("party_id", S), ("sccp", F), ("scvp", F), ("run", S)]),
 }
 PARTY_SCHEMA = pa.schema([("party_id", S), ("name", S), ("roles", S)])
@@ -70,7 +71,7 @@ def ensure_layout() -> None:
     """Empty, correctly typed placeholders, so the DuckDB globs match before anything is fetched."""
     for name, schema in SCHEMAS.items():
         p = store.DATA / name / "_empty.parquet"
-        if not p.exists():
+        if not p.exists() or pq.read_schema(p).names != schema.names:  # a column added since
             store._atomic_write(_table(schema, []), p)
     if not PARTIES_PATH.exists():
         store._atomic_write(_table(PARTY_SCHEMA, []), PARTIES_PATH)
@@ -89,9 +90,18 @@ def runs_for(d: date, today: date) -> list[str]:
     return [run for run, min_age in RUNS if age >= min_age]
 
 
+def _lacks_demand(d: date) -> bool:
+    """Days fetched before total demand was kept (for the demand-weighted price) are fetched again once."""
+    p = store.day_path("vtp_sp", d)
+    try:
+        return "demand" not in pq.read_schema(p).names
+    except Exception:  # noqa: BLE001
+        return True
+
+
 def days_needed(days: list[date], force: bool = False) -> list[date]:
     have = set(held())
-    return [d for d in days if force or d.isoformat() not in have]
+    return [d for d in days if force or d.isoformat() not in have or _lacks_demand(d)]
 
 
 # ---------------------------------------------------------------- party names
@@ -150,7 +160,9 @@ async def ingest_day(api: Elexon, d: date, today: date) -> dict | None:
         ssc[sp] = _f(info.get("ssc"))
         sp_rows.append({"settlement_date": d, "sp": sp, "ssc": ssc[sp], "sbp": _f(info.get("sbp")), "ssp": _f(info.get("ssp")),
                         "mpj": _f(info.get("mpj")), "qcvj": _f(info.get("qcvj")), "sccj": _f(info.get("sccj")),
-                        "scvj": _f(info.get("scvj")), "run": run})
+                        "scvj": _f(info.get("scvj")),
+                        # totDemand is the half-hour's total GB demand in MWh, signed negative (energy taken off the system)
+                        "demand": -_f(info.get("totDemand")) if info.get("totDemand") is not None else None, "run": run})
 
     party_rows = [{"settlement_date": d, "party_id": p["bscPartyId"], "sccp": _f(p.get("sccp")), "scvp": _f(p.get("scvp")), "run": run}
                   for p in party.get("bscParties", []) if p.get("bscPartyId") and (_f(p.get("sccp")) or _f(p.get("scvp")))]
