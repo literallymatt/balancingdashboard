@@ -271,7 +271,9 @@ SQLite (see "What is stored" below).
   (`scvj`). The VTP does not pay it: suppliers are paid from a pot mutualised across BSC parties. To show how far turn-down
   follows price, the KPIs and VTP table give each VTP's *capture price* (market index price weighted by turn-down volume) against
   the average market price over the range, and its share of turn-down at the 16:00-19:00 peak (12.5% of the day) and in the
-  priciest quarter of half-hours (25% if turn-down ignored price). Party names come from Elexon's list of BSC signatories, re-read weekly. Settlement data is published about five working
+  priciest quarter of half-hours (25% if turn-down ignored price). Because demand and price both peak in the evening, each is
+  also set against what turn-down that simply followed national demand would give: the market price weighted by total GB
+  demand (`totDemand` in the same report), and demand's own shares of the peak and the priciest quarter. Party names come from Elexon's list of BSC signatories, re-read weekly. Settlement data is published about five working
   days after the day, so the latest days stay missing until a later ingest; each day is fetched once with the latest settlement
   run then published (II, then SF, R1 ... RF over the following 14 months), and `--force` fetches it again; `--no-settlement`
   skips it. About 7 MB of downloads and 27,000 stored rows per day. The tab lists the VTPs (turn-down, turn-up, compensation, how

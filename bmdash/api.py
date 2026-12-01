@@ -883,9 +883,17 @@ VTP_TIMING = """
 
 
 def _price_stats(start: date, end: date) -> dict:
-    """The average market index price over the range's half-hours, and its 75th percentile."""
-    return q("""SELECT avg(mpj) AS avg_mpj, quantile_cont(mpj, 0.75) AS mpj_q75 FROM vtp_sp
-                WHERE settlement_date BETWEEN ? AND ? AND mpj IS NOT NULL""", [start, end])[0]
+    """The range's price benchmarks: the plain average market index price and its 75th percentile; and, for turn-down
+    that simply followed the shape of GB demand, the demand-weighted price and demand's shares in the peak and in the
+    priciest quarter (null for days fetched before demand was kept)."""
+    px = q("""SELECT avg(mpj) AS avg_mpj, quantile_cont(mpj, 0.75) AS mpj_q75 FROM vtp_sp
+              WHERE settlement_date BETWEEN ? AND ? AND mpj IS NOT NULL""", [start, end])[0]
+    px.update(q("""SELECT sum(mpj * demand) / nullif(sum(demand), 0) AS dw_mpj,
+                   sum(demand) FILTER (sp BETWEEN 33 AND 38) / nullif(sum(demand), 0) AS dw_peak_share,
+                   sum(demand) FILTER (mpj >= ?) / nullif(sum(demand), 0) AS dw_hi_share
+                   FROM vtp_sp WHERE settlement_date BETWEEN ? AND ? AND mpj IS NOT NULL AND demand > 0""",
+                [px["mpj_q75"], start, end])[0])
+    return px
 VTP_DIMS = {"party": "sec_party", "unit": "sec_unit", "supplier": "pri_party", "sunit": "pri_unit", "gsp": "gsp"}
 VTP_GROUPS = {**VTP_DIMS, "direction": "CASE WHEN qcv >= 0 THEN 'down' ELSE 'up' END"}
 VTP_MEASURES = """

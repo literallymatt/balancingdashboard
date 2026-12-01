@@ -776,10 +776,12 @@ const GLOSS = {
   vtpsupplier: ['Suppliers affected', 'The suppliers whose customers a VTP moved, named from the primary BM units the settlement data assigns its volume to. The compensation column is what each is due.'],
   vtpsunit: ['Supplier BM units', 'Primary BM units (ids 2__): a supplier\'s customers in one GSP group. Settlement assigns each VTP unit\'s volume to the supplier units its sites belong to.'],
   vtpshare: ['Share', 'This supplier\'s share of the net compensation shown in the table.'],
-  vtpcapture: ['Capture price', 'The market index price weighted by turn-down volume: the average price of the energy the VTP sold, if it sold each MWh at that half-hour\'s market price. Compare it with the plain average market price over the same range: a VTP that dispatches whenever its load is available captures about the average, one that targets expensive half-hours captures more. Household demand itself is highest at pricey times, so some premium comes from the load shape alone.'],
+  vtpcapture: ['Capture price', 'The market index price weighted by turn-down volume: the average price of the energy the VTP sold, if it sold each MWh at that half-hour\'s market price. Compare it with the plain average market price over the same range: a VTP that dispatches whenever its load is available captures about the average, one that targets expensive half-hours captures more. Household demand itself is highest at pricey times, so some premium comes from the load shape alone: the demand-weighted price is the fairer benchmark.'],
+  vtpdw: ['Demand-weighted price', 'The market index price weighted by total GB demand in each half-hour (from the same settlement data). Demand is highest in the evening, when prices are too, so this is above the plain average. It is what turn-down would capture if it simply followed the shape of national demand: capture above it means the VTP leans towards expensive half-hours beyond what the load shape gives anyway.'],
+  vtppremiumdw: ['vs load shape', 'Capture price minus the demand-weighted market price over the range: the part of the premium that the shape of demand does not explain.'],
   vtppremium: ['vs average', 'Capture price minus the average market index price over all half-hours in the range.'],
-  vtppeak: ['Turn-down at the peak', 'Share of turn-down in 16:00–19:00 (settlement periods 33–38; an hour out on clock-change days), the usual evening peak. Those three hours are 12.5% of the day, so turn-down spread evenly would put 12.5% there.'],
-  vtphi: ['Priciest 25%', 'Share of turn-down in the half-hours whose market index price was in the top quarter of the range. Turn-down that ignored price would put about 25% there.'],
+  vtppeak: ['Turn-down at the peak', 'Share of turn-down in 16:00–19:00 (settlement periods 33–38; an hour out on clock-change days), the usual evening peak. Those three hours are 12.5% of the day, so turn-down spread evenly would put 12.5% there; turn-down that followed national demand would put demand\'s own (higher) share there, shown alongside.'],
+  vtphi: ['Priciest 25%', 'Share of turn-down in the half-hours whose market index price was in the top quarter of the range. Turn-down spread evenly would put about 25% there; turn-down that followed national demand would put demand\'s own share there, shown alongside.'],
   vtpperiods: ['Active periods', 'Half-hours with any turn-down or turn-up.'],
   vtpother: ['Other delivered', 'Volume Elexon records as delivered by the party\'s units with no supplier compensation volume against it. In the settlement data this is mostly Balancing Mechanism actions by VLP units, which are on the VLPs tab.'],
   amendment: ['Amendment', 'Whether the record is the original acceptance (ORI) or a later change to an earlier one, for example an update or deletion.'],
@@ -3939,7 +3941,7 @@ async function viewVtp(main) {
     <div class="vlp-body">
       <p>Under BSC modification <b>P415</b>, a <b>Virtual Trading Party</b> (VTP) can sell flexibility from customers it does not supply in the wholesale market, not only to NESO through the Balancing Mechanism. Like a VLP, it groups sites into <b>secondary BM units</b> (ids starting <code>V__</code>), one per GSP group.</p>
       <p>Elexon's settlement data says, for every half-hour, how much each VTP unit moved its sites' demand and <b>which supplier's BM units</b> those sites sit in. Each supplier is compensated for the energy it bought for its customers but could not bill (turn-down), priced at the <b>Supplier Sourcing Cost</b> (SSC); for turn-up the payment runs the other way. The VTP does not pay this itself: it comes from a pot mutualised across BSC parties, so what a VTP earns depends on the volume it delivers, not on when.</p>
-      <p>The capture price and peak measures show how far each VTP's turn-down follows price: against the average market price, and against what turn-down spread evenly through the day would give.</p>
+      <p>The capture price and peak measures show how far each VTP's turn-down follows price: against the average market price and against what turn-down spread evenly through the day would give, and, more fairly, against what turn-down that simply followed the shape of national demand would give (demand, and with it price, peaks in the evening).</p>
       <ul>
         <li>Click a VTP for its own page: its units, the suppliers affected and when it trades. Click a unit to see each supplier BM unit it moved, or a supplier to narrow everything to that supplier.</li>
         <li>Elexon publishes settlement data about five working days after each day, so the latest days are not here yet. Each day is fetched with the latest settlement run published at the time.</li>
@@ -4036,8 +4038,12 @@ async function tKpis(el) {
     kpi('Net compensation to suppliers', gbp(net), sel ? `${pct(shareOf(net, s.system_comp))} of all VTP compensation (${gbp(s.system_comp)})` : `Elexon's total: ${gbp(s.system_comp)}`, 'vtpcomp'),
     kpi('Active VTPs', nf(0).format(s.n_vtps), `${nf(0).format(s.n_units)} VTP unit${s.n_units === 1 ? '' : 's'}`, 'vtpparty'),
     kpi('Suppliers affected', nf(0).format(s.n_suppliers), `${nf(0).format(s.n_sunits)} supplier BM unit${s.n_sunits === 1 ? '' : 's'}`, 'vtpsupplier'),
-    kpi('Turn-down capture price', price(s.capture), `${signedPrice(n0(s.capture) - n0(s.avg_mpj))} against the average market price (${price(s.avg_mpj)})`, 'vtpcapture'),
-    kpi('Turn-down at the peak', pct(s.peak_share), `16:00–19:00, 12.5% of the day · ${pct(s.hi_share)} in the priciest quarter of half-hours (flat: 25%)`, 'vtppeak'),
+    kpi('Turn-down capture price', price(s.capture), s.dw_mpj == null
+      ? `${signedPrice(n0(s.capture) - n0(s.avg_mpj))} against the average market price (${price(s.avg_mpj)})`
+      : `${signedPrice(n0(s.capture) - s.dw_mpj)} against the demand-weighted price (${price(s.dw_mpj)}) · ${signedPrice(n0(s.capture) - n0(s.avg_mpj))} against the plain average (${price(s.avg_mpj)})`, 'vtpcapture'),
+    kpi('Turn-down at the peak', pct(s.peak_share), s.dw_peak_share == null
+      ? `16:00–19:00, 12.5% of the day · ${pct(s.hi_share)} in the priciest quarter of half-hours (flat: 25%)`
+      : `16:00–19:00 (demand: ${pct(s.dw_peak_share)}, flat: 12.5%) · ${pct(s.hi_share)} in the priciest quarter (demand: ${pct(s.dw_hi_share)}, flat: 25%)`, 'vtppeak'),
     kpi('Supplier Sourcing Cost', price(s.avg_ssc), 'average over the range: the price compensation is paid at', 'ssc'),
   ].join('');
 }
@@ -4156,13 +4162,17 @@ const tRow = (r) => ({ ...r, upa: Math.abs(n0(r.up)), comp: tComp(r), gross: tGr
 async function tParties(el) {
   const data = await api('vtp/breakdown', tParams({ group: 'party' }));
   const rows = data.rows.map((r) => { noteVtpName(r.g, r.name); const p = tParty(r.g) || {};
-    return { ...tRow(r), roles: p.roles, bm: p.bm_party, other: n0(r.delivered) - tNet(r), premium: r.capture == null ? null : r.capture - n0(data.avg_mpj) }; });
+    return { ...tRow(r), roles: p.roles, bm: p.bm_party, other: n0(r.delivered) - tNet(r), premium: r.capture == null ? null : r.capture - n0(data.avg_mpj),
+      premium_dw: r.capture == null || data.dw_mpj == null ? null : r.capture - data.dw_mpj }; });
   const active = rows.filter((r) => r.gross > 0).length;
-  $('#tPartiesNote').textContent = `${active} part${active === 1 ? 'y' : 'ies'} with turn-down or turn-up in the range. Average market price ${price(data.avg_mpj)}: a VTP that turns down whenever its load is there captures about that, with about 12.5% of its turn-down at the 16:00–19:00 peak and 25% in the priciest quarter of half-hours. Click one for its page.`;
+  $('#tPartiesNote').textContent = `${active} part${active === 1 ? 'y' : 'ies'} with turn-down or turn-up in the range. ${data.dw_mpj == null
+    ? `Average market price ${price(data.avg_mpj)}: a VTP that turns down whenever its load is there captures about that, with about 12.5% of its turn-down at the 16:00–19:00 peak and 25% in the priciest quarter of half-hours.`
+    : `Benchmarks: turn-down that simply followed national demand would capture ${price(data.dw_mpj)} (the plain average is ${price(data.avg_mpj)}), with ${pct(data.dw_peak_share)} of it at the 16:00–19:00 peak and ${pct(data.dw_hi_share)} in the priciest quarter of half-hours.`} Click one for its page.`;
   table(el, [
     { key: 'name', label: 'Party', cls: 'wrap', html: (r) => `${nameCell(r.name, r.g)}<div class="vtp-roles">${roleTags(r.roles)}</div>` },
     ...T_COLS,
     { key: 'capture', label: 'Capture price', num: true, fmt: price, tip: 'vtpcapture' },
+    { key: 'premium_dw', label: 'vs load shape', num: true, fmt: signedPrice, tip: 'vtppremiumdw' },
     { key: 'premium', label: 'vs average', num: true, fmt: signedPrice, cls: 'hide-sm', tip: 'vtppremium' },
     { key: 'peak_share', label: 'At the peak', num: true, fmt: pct, cls: 'hide-sm', tip: 'vtppeak' },
     { key: 'hi_share', label: 'Priciest 25%', num: true, fmt: pct, cls: 'hide-sm', tip: 'vtphi' },
