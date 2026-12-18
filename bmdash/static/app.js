@@ -16,7 +16,7 @@ const DIMS = Object.keys(DIM_LABEL);
 const state = { view: 'overview', unit: null, from: null, to: null, bucket: 'auto',
   metric: 'net', split: 'tech', bdim: 'party', filters: {}, day: null, bnd: null, cmetric: 'bind', cview: 'boundary', rkind: 'production', rsplit: 'gsp', rt: null, rgsp: null, rlong: null, rmsg: null,
   ic: null, icp: null, imetric: 'net', isplit: 'ic', ibd: 'party', imap: 'volume', ipdir: 'buy', it: null, iheat: 'clear', rvd: null, rvic: null, rvm: 'over', rvt: 'over',
-  dmetric: 'proc', dsplit: 'none', dbd: 'party', dp: null, dev: null, ddir: null, dtag: null, dtest: null, dz: null, dzm: 'proc', dzev: null, dbin: null, vmap: 'gross', vp: null, vu: null, vs: null, tm: 'vol', tsp: null };
+  dmetric: 'proc', dsplit: 'none', dbd: 'party', dp: null, dev: null, ddir: null, dtag: null, dtest: null, dz: null, dzm: 'proc', dzev: null, dbin: null, vmap: 'gross', vp: null, vu: null, vs: null, vsc: null, vcm: 'total', vcv: 'gross', vcs: 'stack', tm: 'vol', tsp: null };
 let META = { days: [] };
 
 function readHash() {
@@ -29,7 +29,7 @@ function readHash() {
   Object.assign(state, { bucket: 'auto', metric: vlpView ? 'volume' : 'net', split: unitView ? 'direction' : vlpView ? 'party' : 'tech', bdim: unitView ? 'pair' : 'party', day: null,
     bnd: null, cmetric: 'bind', cview: 'boundary', rkind: 'production', rsplit: 'gsp', rt: null, rgsp: null, rlong: null, rmsg: null,
     ic: null, icp: null, imetric: 'net', isplit: 'ic', ibd: 'party', imap: 'volume', ipdir: 'buy', it: null, iheat: 'clear', rvd: null, rvic: null, rvm: 'over', rvt: 'over',
-    dmetric: 'proc', dsplit: 'none', dbd: 'party', dp: null, dev: null, ddir: null, dtag: null, dtest: null, dz: null, dzm: 'proc', dzev: null, dbin: null, dpx: 'clr', dscp: 'clr', ddl: 'clr', vmap: 'gross', vp: null, vu: null, vs: null, tm: 'vol', tsp: null });
+    dmetric: 'proc', dsplit: 'none', dbd: 'party', dp: null, dev: null, ddir: null, dtag: null, dtest: null, dz: null, dzm: 'proc', dzev: null, dbin: null, dpx: 'clr', dscp: 'clr', ddl: 'clr', vmap: 'gross', vp: null, vu: null, vs: null, vsc: null, vcm: 'total', vcv: 'gross', vcs: 'stack', tm: 'vol', tsp: null });
   const p = new URLSearchParams(qs || '');
   state.filters = {};
   for (const [k, v] of p) {
@@ -55,7 +55,14 @@ function stateHash() {
   if (state.view === 'icrev') for (const k of ['rvd', 'rvic', 'rvm', 'rvt']) if (state[k]) p.set(k, state[k]);
   if (state.view === 'dfs') for (const k of ['dmetric', 'dsplit', 'dbd', 'dp', 'dev', 'ddir', 'dtag', 'dtest', 'dz', 'dzm', 'dzev', 'dbin', 'dpx', 'dscp', 'ddl']) if (state[k]) p.set(k, state[k]);
   if (state.view === 'vlp' && state.vmap) p.set('vmap', state.vmap);
-  if (state.view === 'vtp') for (const k of ['vp', 'vu', 'vs', 'tm', 'tsp']) if (state[k]) p.set(k, state[k]);
+  if (state.view === 'vtp') {
+    for (const k of ['vp', 'vu', 'vs', 'tm', 'tsp', 'vsc']) if (state[k]) p.set(k, state[k]);
+    if (state.vsc) {
+      if (state.vcm && state.vcm !== 'total') p.set('vcm', state.vcm);
+      if (state.vcv && state.vcv !== 'gross') p.set('vcv', state.vcv);
+      if (state.vcs && state.vcs !== 'stack') p.set('vcs', state.vcs);
+    }
+  }
   for (const [k, v] of Object.entries(state.filters)) if (v.length) p.set('f.' + k, v.join('|'));
   const path = state.view === 'unit' ? `unit/${encodeURIComponent(state.unit)}` : state.view;
   return `#/${path}?${p}`;
@@ -99,7 +106,8 @@ const DRILL_FIELDS = {
   interconnectors: { ic: [(v) => icName(v), 'all interconnectors'], icp: [(v) => v, 'all counterparties'], it: [(v) => `${momentLabel(v)} selected`, 'whole range'] },
   icrev: { rvd: [(v) => `${fmtDay(v)} in detail`, 'busiest day'], rvic: [(v) => icName(v), 'busiest link'] },
   dfs: { dev: [(v) => `event ${v}`, 'latest event'], dp: [(v) => v, 'all providers'], dz: [(v) => `zone ${v}`, 'all zones'] },
-  vtp: { vp: [(v) => tName(v), 'all VTPs'], vu: [(v) => `unit ${v}`, 'all units'], vs: [(v) => `supplier ${tName(v)}`, 'all suppliers'] },
+  vtp: { vp: [(v) => tName(v), 'all VTPs'], vu: [(v) => `unit ${v}`, 'all units'], vs: [(v) => `supplier ${tName(v)}`, 'all suppliers'],
+    vsc: [(v) => `${tName(v)} cumulative volume`, 'supplier graph closed'] },
 };
 // Unit names of REMIT messages seen in the outage table, so the trail can name an opened outage (survives a reload).
 const remitNames = (() => { try { return JSON.parse(sessionStorage.getItem('remitNames')) || {}; } catch { return {}; } })();
@@ -268,6 +276,11 @@ function mwh(v) {
   if (a < 1000) return `${s}${nf(a < 10 ? 1 : 0).format(a)} MWh`;
   if (a < 1e6) return `${s}${nf(a < 1e4 ? 2 : 1).format(a / 1e3)} GWh`;
   return `${s}${nf(2).format(a / 1e6)} TWh`;
+}
+function exactMwh(v) {
+  if (v == null || isNaN(v)) return '–';
+  const a = Math.abs(v), s = v <= -0.005 ? '−' : '';
+  return `${s}${nf(2).format(a)} MWh`;
 }
 const price = (v) => (v == null || !isFinite(v) ? '–' : `${v < 0 ? '−' : ''}£${nf(Math.abs(v) < 100 ? 2 : 0).format(Math.abs(v))}/MWh`);
 const ratio = (a, b) => (b ? a / b : null);
@@ -635,7 +648,7 @@ async function bsadChart(el) {
 
 // ------------------------------------------------------------------ tables
 
-function table(el, cols, rows, { onRow, rowTip, rowCls, limit = 300, sort } = {}) {
+function table(el, cols, rows, { onRow, rowTip, rowCls, rowId, limit = 300, sort } = {}) {
   let s = sort || null;
   const draw = () => {
     const data = s ? [...rows].sort((a, b) => {
@@ -644,15 +657,26 @@ function table(el, cols, rows, { onRow, rowTip, rowCls, limit = 300, sort } = {}
       return s.desc ? -c : c;
     }) : rows;
     const head = cols.map((c) => `<th class="${c.num ? 'num' : ''} ${c.cls || ''}" data-k="${esc(c.key)}" title="Sort by ${esc(c.label)}">${esc(c.label)}${s?.key === c.key ? (s.desc ? ' ↓' : ' ↑') : ''}${c.tip ? tip(c.tip) : ''}</th>`).join('');
-    const body = data.slice(0, limit).map((r, i) => `<tr data-i="${i}" class="${onRow ? 'click' : ''} ${rowCls ? rowCls(r) : ''}"${rowTip ? ` title="${esc(rowTip(r))}"` : ''}>${cols.map((c) =>
-      `<td class="${c.num ? 'num' : ''} ${c.cls || ''}">${c.html ? c.html(r) : esc(c.fmt ? c.fmt(r[c.key], r) : r[c.key] ?? '')}</td>`).join('')}</tr>`).join('');
+    const body = data.slice(0, limit).map((r, i) => {
+      const cls = rowCls ? rowCls(r) : '';
+      const selAttr = rowId ? ` aria-selected="${cls.split(/\s+/).includes('sel') ? 'true' : 'false'}"` : '';
+      return `<tr data-i="${i}"${rowId ? ` data-row-id="${esc(rowId(r))}"` : ''}${onRow ? ' tabindex="0"' : ''}${selAttr} class="${onRow ? 'click' : ''} ${cls}"${rowTip ? ` title="${esc(rowTip(r))}"` : ''}>${cols.map((c) =>
+        `<td class="${c.num ? 'num' : ''} ${c.cls || ''}">${c.html ? c.html(r) : esc(c.fmt ? c.fmt(r[c.key], r) : r[c.key] ?? '')}</td>`).join('')}</tr>`;
+    }).join('');
     el.innerHTML = `<div class="table-wrap"><table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>` +
       (data.length > limit ? `<div class="muted small" style="margin-top:6px">Showing ${limit} of ${data.length} rows</div>` : '') +
       (data.length ? '' : '<div class="empty">No rows</div>');
     el.querySelectorAll('th').forEach((th) => th.onclick = () => {
       const k = th.dataset.k; s = s?.key === k ? { key: k, desc: !s.desc } : { key: k, desc: cols.find((c) => c.key === k).num }; draw();
     });
-    if (onRow) el.querySelectorAll('tbody tr').forEach((tr) => tr.onclick = () => onRow(data[+tr.dataset.i], tr));
+    if (onRow) el.querySelectorAll('tbody tr').forEach((tr) => {
+      tr.onclick = () => onRow(data[+tr.dataset.i], tr);
+      tr.onkeydown = (e) => {
+        if ((e.key !== 'Enter' && e.key !== ' ') || e.target.closest('a, button, input, select')) return;
+        e.preventDefault();
+        onRow(data[+tr.dataset.i], tr);
+      };
+    });
   };
   draw();
 }
@@ -773,7 +797,8 @@ const GLOSS = {
   vtpheat: ['Day × settlement period', 'One cell per half-hour: the net volume moved (turn-down less turn-up). Click a day to zoom to it.'],
   vtpparty: ['VTPs', 'The secondary BSC party behind each VTP unit, named from Elexon\'s list of BSC signatories. The roles shown are those Elexon lists for it: Virtual Trading Party, Virtual Lead Party, Asset Metering VLP, Supplier.'],
   vtpunit: ['VTP units', 'Secondary BM units (ids V__): a VTP\'s sites in one GSP group (the letter after V__). One unit can hold customers of many suppliers.'],
-  vtpsupplier: ['Suppliers affected', 'The suppliers whose customers a VTP moved, named from the primary BM units the settlement data assigns its volume to. The compensation column is what each is due.'],
+  vtpsupplier: ['Suppliers affected', 'The suppliers whose customers a VTP moved, named from the primary BM units the settlement data assigns its volume to. The compensation column is what each is due. Click a supplier to inspect its cumulative affected volume over time and disaggregate it by BMU.'],
+  vtpsupcum: ['Cumulative affected volume', 'Running total of the electricity volume VTPs moved on this supplier\'s customers across the selected range. Switch to By BMU to disaggregate into each of the supplier\'s primary BM units (ids 2__, one per GSP group). Total moved (gross) adds turn-down and turn-up magnitudes; Net is turn-down minus turn-up (signed supplier compensation volume).'],
   vtpsunit: ['Supplier BM units', 'Primary BM units (ids 2__): a supplier\'s customers in one GSP group. Settlement assigns each VTP unit\'s volume to the supplier units its sites belong to.'],
   vtpshare: ['Share', 'This supplier\'s share of the net compensation shown in the table.'],
   vtpcapture: ['Capture price', 'The market index price weighted by turn-down volume: the average price of the energy the VTP sold, if it sold each MWh at that half-hour\'s market price. Compare it with the plain average market price over the same range: a VTP that dispatches whenever its load is available captures about the average, one that targets expensive half-hours captures more. Household demand itself is highest at pricey times, so some premium comes from the load shape alone: the demand-weighted price is the fairer benchmark.'],
@@ -3943,7 +3968,7 @@ async function viewVtp(main) {
       <p>Elexon's settlement data says, for every half-hour, how much each VTP unit moved its sites' demand and <b>which supplier's BM units</b> those sites sit in. Each supplier is compensated for the energy it bought for its customers but could not bill (turn-down), priced at the <b>Supplier Sourcing Cost</b> (SSC); for turn-up the payment runs the other way. The VTP does not pay this itself: it comes from a pot mutualised across BSC parties, so what a VTP earns depends on the volume it delivers, not on when.</p>
       <p>The capture price and peak measures show how far each VTP's turn-down follows price: against the average market price and against what turn-down spread evenly through the day would give, and, more fairly, against what turn-down that simply followed the shape of national demand would give (demand, and with it price, peaks in the evening).</p>
       <ul>
-        <li>Click a VTP for its own page: its units, the suppliers affected and when it trades. Click a unit to see each supplier BM unit it moved, or a supplier to narrow everything to that supplier.</li>
+        <li>Click a VTP for its own page: its units, the suppliers affected and when it trades. Click a unit to see each supplier BM unit it moved, or a supplier for its cumulative affected volume and per-BMU breakdown.</li>
         <li>Elexon publishes settlement data about five working days after each day, so the latest days are not here yet. Each day is fetched with the latest settlement run published at the time.</li>
         <li>A party's actions in the Balancing Mechanism are on the VLPs tab; where a VTP also has VLP units there, its page links to them.</li>
       </ul>
@@ -3990,7 +4015,8 @@ async function viewVtp(main) {
       <div class="card-head"><div><h2>Supplier BM units affected${tip('vtpsunit')}</h2><div class="sub" id="tSunitsNote"></div></div></div>
       <div id="tSunits"></div>
     </div>` : ''}
-  </div>`;
+  </div>
+  <div class="card tsup-detail" id="tSupDetail" hidden></div>`;
   for (const k of ['tm', 'tsp']) $('#' + k).onchange = (e) => update({ [k]: e.target.value }, true);
   $('#toggleTable').onclick = () => { const t = $('#tTimeTable'); t.hidden = !t.hidden; $('#tTime').hidden = !t.hidden; $('#toggleTable').textContent = t.hidden ? 'Table' : 'Chart'; if (t.hidden) charts.get($('#tTime'))?.resize(); };
   aboutData(`<p>Elexon's settlement data for P415: for each settlement period, the volume each VTP unit delivered against each supplier BM unit whose customers it moved, and the volume that supplier is compensated for. Compensation is that volume times the Supplier Sourcing Cost for the period, and over a whole day it adds up to Elexon's own total of VTP compensation cashflow.</p>`, { meta: 'tMeta' });
@@ -4005,6 +4031,8 @@ async function viewVtp(main) {
   if ($('#tUnits')) loading($('#tUnits'), () => tUnits($('#tUnits')));
   loading($('#tSup'), () => tSup($('#tSup')));
   if ($('#tSunits')) loading($('#tSunits'), () => tSunits($('#tSunits')));
+  if (state.vsc) openSupCum(state.vsc, { reveal: false, recordDrill: false });
+  else closeSupCum(false);
 }
 
 /** The page's subject when one is picked: a VTP, one of its units and/or a supplier, with a way back out of each. */
@@ -4207,15 +4235,358 @@ async function tSup(el) {
   const rows = data.rows.map((r) => { noteVtpName(r.g, r.name); return tRow(r); }).filter((r) => r.gross > 0);
   const tot = rows.reduce((s, r) => s + r.comp, 0);
   for (const r of rows) r.share = tot ? r.comp / tot : null;
-  $('#tSupNote').textContent = `${rows.length} supplier${rows.length === 1 ? '' : 's'} whose customers were moved. ${state.vs ? 'Click it again to show every supplier.' : 'Click one to narrow the tab to its customers.'}`;
+  $('#tSupNote').textContent = `${rows.length} supplier${rows.length === 1 ? '' : 's'} whose customers were moved. Click a supplier for its cumulative affected volume graph and BMU breakdown.`;
   table(el, [
-    { key: 'name', label: 'Supplier', cls: 'wrap', html: (r) => nameCell(r.name, r.g) },
+    { key: 'name', label: 'Supplier', cls: 'wrap', html: (r) => `<div class="tsup-row-name"><span>${nameCell(r.name, r.g)}</span><span class="tsup-cue">${state.vsc === r.g ? 'Viewing' : 'Graph ›'}</span></div>` },
     ...T_COLS,
     { key: 'share', label: 'Share', num: true, fmt: pct, cls: 'hide-sm', tip: 'vtpshare' },
     { key: 'n_sunits', label: 'Supplier units', num: true, cls: 'hide-sm', tip: 'vtpsunit' },
     ...(state.vp ? [] : [{ key: 'n_vtps', label: 'VTPs', num: true, tip: 'vtpparty' }]),
-  ], rows, { onRow: (r) => drill({ vs: state.vs === r.g ? null : r.g }), rowCls: (r) => (state.vs === r.g ? 'sel' : ''),
-    rowTip: (r) => (state.vs === r.g ? 'Show every supplier again' : `Narrow the tab to ${r.name}'s customers`), sort: { key: 'gross', desc: true } });
+  ], rows, {
+    onRow: (r) => openSupCum(state.vsc === r.g ? null : r.g),
+    rowCls: (r) => (state.vsc === r.g ? 'sel' : ''),
+    rowId: (r) => r.g,
+    rowTip: (r) => (state.vsc === r.g ? `Close ${r.name}'s cumulative affected volume graph` : `Show ${r.name}'s cumulative affected volume and per-BMU breakdown`),
+    sort: { key: 'gross', desc: true },
+  });
+}
+
+// ------------------------------------------------------------------ VTP supplier cumulative affected volume drill-down
+
+const TVOL = {
+  gross: { label: 'Total moved (gross)', cumKey: 'cum_gross', incKey: 'gross', totKey: 'gross', abs: false, nonNeg: true },
+  net: { label: 'Net (turn-down − turn-up)', cumKey: 'cum_net', incKey: 'net', totKey: 'net', abs: false, nonNeg: false },
+  down: { label: 'Turn-down', cumKey: 'cum_down', incKey: 'down', totKey: 'down', abs: false, nonNeg: true },
+  up: { label: 'Turn-up', cumKey: 'cum_up', incKey: 'up', totKey: 'up', abs: true, nonNeg: true },
+};
+const TSUP_EXTRA_LIGHT = ['#0e9aa7', '#8c564b', '#4b6cb7', '#c96f32', '#7b4ea3', '#3d9970', '#b58900', '#c44569',
+  '#2b8a3e', '#5c7cfa', '#d9480f', '#1098ad', '#ae3ec9', '#74b816', '#f08c00', '#495057'];
+const TSUP_EXTRA_DARK = ['#2bc0ce', '#c48b7f', '#7a9be8', '#e5945b', '#b185db', '#5ec79a', '#ddb333', '#e57697',
+  '#51cf66', '#849eff', '#ff7b47', '#3bc9db', '#da77f2', '#94d82d', '#ffa94d', '#adb5bd'];
+const TBUCKET_WORDS = { sp: ['half-hourly steps', 'half-hour'], hour: ['hourly steps', 'hour'], day: ['daily steps', 'day'], week: ['weekly steps', 'week'], month: ['monthly steps', 'month'] };
+
+const tSupState = { reqId: 0, data: null, bmuScope: 'all', bmuTableOpen: false };
+
+function tSupBucket() {
+  const b = resolveBucket();
+  if (b !== 'tod') return b;
+  if (!state.from || !state.to) return 'day';
+  const n = (parseDay(state.to) - parseDay(state.from)) / DAY + 1;
+  return n <= 2 ? 'sp' : n <= 10 ? 'hour' : n <= 180 ? 'day' : n <= 900 ? 'week' : 'month';
+}
+
+function tBmuColour(idx) {
+  if (idx < 8) return css(`--s${idx + 1}`);
+  const dark = matchMedia('(prefers-color-scheme: dark)').matches;
+  const extra = dark ? TSUP_EXTRA_DARK : TSUP_EXTRA_LIGHT;
+  if (idx - 8 < extra.length) return extra[idx - 8];
+  const hue = Math.round((idx * 137.508) % 360);
+  return `hsl(${hue}, 62%, ${dark ? 62 : 44}%)`;
+}
+
+function tBmuLabel(b) {
+  const g = b.gsp && GSP_NAME['_' + b.gsp] ? GSP_NAME['_' + b.gsp] : '';
+  return g ? `${b.bmu} · ${g}` : b.bmu;
+}
+
+const tVolVal = (v, m) => (v == null ? null : m.abs ? Math.abs(v) : v);
+
+function disposeSupChart() {
+  const el = $('#tSupChart');
+  if (el && charts.has(el)) { charts.get(el).dispose(); charts.delete(el); }
+}
+
+function syncSupRowSel(activeId) {
+  const supEl = $('#tSup');
+  if (!supEl) return;
+  supEl.querySelectorAll('tbody tr[data-row-id]').forEach((tr) => {
+    const on = !!activeId && tr.dataset.rowId === activeId;
+    tr.classList.toggle('sel', on);
+    tr.setAttribute('aria-selected', on ? 'true' : 'false');
+    const cue = tr.querySelector('.tsup-cue');
+    if (cue) cue.textContent = on ? 'Viewing' : 'Graph ›';
+  });
+}
+
+function closeSupCum(recordDrill = true) {
+  tSupState.reqId++;
+  tSupState.data = null;
+  tSupState.bmuScope = 'all';
+  disposeSupChart();
+  const panel = $('#tSupDetail');
+  if (panel) { panel.hidden = true; panel.innerHTML = ''; }
+  syncSupRowSel(null);
+  if (recordDrill && state.vsc) drill({ vsc: null }, { render: false });
+}
+
+function openSupCum(supId, { reveal = true, recordDrill = true } = {}) {
+  if (!supId) return closeSupCum(recordDrill);
+  const panel = $('#tSupDetail');
+  if (!panel) return;
+  if (tSupState.data?.supplier !== supId) tSupState.bmuScope = 'all';
+  disposeSupChart();
+  panel.hidden = false;
+  panel.innerHTML = `
+    <div class="card-head">
+      <div><h2>${nameCell(tName(supId), supId)}${tip('vtpsupcum')}</h2><div class="sub">Loading cumulative affected volume…</div></div>
+      <div class="controls"><button type="button" class="btn small" id="tSupClose" aria-label="Close supplier cumulative volume graph">Close</button></div>
+    </div>
+    <div class="chart tall loading" id="tSupChart"><div class="empty">Loading…</div></div>`;
+  $('#tSupClose').onclick = () => closeSupCum(true);
+  syncSupRowSel(supId);
+  if (recordDrill) drill({ vsc: supId }, { render: false, reveal: reveal ? '#tSupDetail' : null });
+  fetchSupCum(supId);
+}
+
+async function fetchSupCum(supId) {
+  const reqId = ++tSupState.reqId;
+  const bucket = tSupBucket();
+  try {
+    const data = await api('vtp/supplier/cumulative', {
+      from: state.from, to: state.to, supplier: supId, bucket,
+      party: state.vp || '', unit: state.vu || '',
+    });
+    if (reqId !== tSupState.reqId || state.view !== 'vtp' || state.vsc !== supId || !$('#tSupDetail')) return;
+    tSupState.data = data;
+    if (data.name) noteVtpName(data.supplier, data.name);
+    drawSupCum();
+  } catch (e) {
+    if (reqId !== tSupState.reqId || state.view !== 'vtp' || state.vsc !== supId || !$('#tSupDetail')) return;
+    console.error(e);
+    disposeSupChart();
+    const panel = $('#tSupDetail');
+    panel.innerHTML = `
+      <div class="card-head">
+        <div><h2>${nameCell(tName(supId), supId)}${tip('vtpsupcum')}</h2><div class="sub">Cumulative affected volume</div></div>
+        <div class="controls"><button type="button" class="btn small" id="tSupClose" aria-label="Close supplier cumulative volume graph">Close</button></div>
+      </div>
+      <div class="tsup-err">
+        <div>Could not load cumulative affected volume: ${esc(e.message)}</div>
+        <button type="button" class="btn small" id="tSupRetry">Try again</button>
+      </div>`;
+    $('#tSupClose').onclick = () => closeSupCum(true);
+    $('#tSupRetry').onclick = () => openSupCum(supId, { reveal: false, recordDrill: false });
+  }
+}
+
+function drawSupCum() {
+  const panel = $('#tSupDetail'), data = tSupState.data;
+  if (!panel || !data) return;
+  const mode = state.vcm === 'bmu' ? 'bmu' : 'total';
+  const volKey = TVOL[state.vcv] ? state.vcv : 'gross';
+  const m = TVOL[volKey];
+  const style = state.vcs === 'line' ? 'line' : 'stack';
+  const bmus = data.bmus || [], times = data.times || [], t = data.totals || {};
+  const [bWords, bUnit] = TBUCKET_WORDS[data.bucket] || ['daily steps', 'day'];
+  const hasMixedSigns = !m.nonNeg && bmus.some((b) => (b[m.cumKey] || []).some((v) => v < -1e-9))
+    && bmus.some((b) => (b[m.cumKey] || []).some((v) => v > 1e-9));
+  const stacked = mode === 'bmu' && bmus.length > 1 && !hasMixedSigns && style === 'stack';
+
+  disposeSupChart();
+  const subParts = [`Cumulative affected volume · ${bWords}`];
+  if (state.bucket === 'tod') subParts.push('time-of-day profile is not cumulative');
+  if (state.vp) subParts.push(`VTP ${tName(state.vp)}`);
+  if (state.vu) subParts.push(`unit ${state.vu}`);
+
+  panel.innerHTML = `
+    <div class="card-head">
+      <div>
+        <h2>${nameCell(data.name, data.supplier)}${tip('vtpsupcum')}</h2>
+        <div class="sub">${esc(subParts.join(' · '))}</div>
+        ${times.length ? `<div class="tsup-stats">
+          <span>Total moved: <b>${esc(exactMwh(t.gross))}</b></span>
+          <span>Turn-down: <b>${esc(exactMwh(t.down))}</b></span>
+          <span>Turn-up: <b>${esc(exactMwh(Math.abs(n0(t.up))))}</b></span>
+          <span>Net: <b>${esc(exactMwh(t.net))}</b></span>
+          <span>Compensation: <b>${esc(gbp(t.comp))}</b></span>
+          <span>BMUs: <b>${nf(0).format(t.n_bmus ?? bmus.length)}</b></span>
+        </div>` : ''}
+      </div>
+      <div class="controls">
+        <div class="seg" role="group" aria-label="Aggregation level">
+          <button type="button" id="tSupModeTotal" class="${mode === 'total' ? 'on' : ''}" aria-pressed="${mode === 'total'}">Combined</button>
+          <button type="button" id="tSupModeBmu" class="${mode === 'bmu' ? 'on' : ''}" aria-pressed="${mode === 'bmu'}">By BMU (${bmus.length})</button>
+        </div>
+        ${mode === 'bmu' && bmus.length > 1 ? `<div class="seg" role="group" aria-label="BMU chart style">
+          <button type="button" id="tSupStyleStack" class="${stacked ? 'on' : ''}" aria-pressed="${stacked}" ${hasMixedSigns ? 'disabled title="Mixed positive and negative net volumes are plotted as lines"' : 'title="Stack BMU areas to show the supplier total"'}>Stacked</button>
+          <button type="button" id="tSupStyleLine" class="${!stacked ? 'on' : ''}" aria-pressed="${!stacked}" title="Plot each BMU as its own cumulative line">Lines</button>
+        </div>` : ''}
+        <label class="small muted">Volume ${select('tSupVol', Object.entries(TVOL).map(([k, v]) => [k, v.label]), volKey)}</label>
+        <button type="button" class="btn small" id="tSupFilterTab" title="${state.vs === data.supplier ? 'Show all suppliers across the whole VTP tab' : `Narrow the entire VTP tab to ${data.name || data.supplier}`}">${state.vs === data.supplier ? 'All suppliers' : 'Filter tab'}</button>
+        <button type="button" class="btn small" id="tSupClose" aria-label="Close supplier cumulative volume graph" title="Close (or click supplier row again)">Close</button>
+      </div>
+    </div>
+    <div class="chart tall" id="tSupChart"></div>
+    <div id="tSupBmuFoot"></div>`;
+
+  const syncCtrl = (patch) => {
+    Object.assign(state, patch);
+    history.replaceState(null, '', stateHash());
+    drawSupCum();
+  };
+  $('#tSupModeTotal').onclick = () => { if (state.vcm !== 'total') syncCtrl({ vcm: 'total' }); };
+  $('#tSupModeBmu').onclick = () => { if (state.vcm !== 'bmu') syncCtrl({ vcm: 'bmu' }); };
+  if ($('#tSupStyleStack')) $('#tSupStyleStack').onclick = () => { if (state.vcs !== 'stack') syncCtrl({ vcs: 'stack' }); };
+  if ($('#tSupStyleLine')) $('#tSupStyleLine').onclick = () => { if (state.vcs !== 'line') syncCtrl({ vcs: 'line' }); };
+  $('#tSupVol').onchange = (e) => syncCtrl({ vcv: e.target.value });
+  $('#tSupFilterTab').onclick = () => drill({ vs: state.vs === data.supplier ? null : data.supplier, vsc: data.supplier });
+  $('#tSupClose').onclick = () => closeSupCum(true);
+
+  const chartEl = $('#tSupChart');
+  if (!times.length || !bmus.length) {
+    chartEl.innerHTML = `<div class="empty">No affected volume for ${esc(data.name || data.supplier)} in this date range${state.vp || state.vu ? ' with the current VTP filter' : ''}.</div>`;
+    return;
+  }
+
+  const labels = times.map((x) => bucketLabel(x, data.bucket));
+  const fewPts = times.length <= 2;
+  const o = baseOption();
+  o.xAxis = { ...o.xAxis, type: 'category', boundaryGap: false, data: labels };
+  o.yAxis = { ...o.yAxis, type: 'value', axisLabel: { ...o.yAxis.axisLabel, formatter: (v) => (v === 0 ? '0' : mwh(v)) } };
+
+  if (mode === 'total') {
+    const col = css('--s1');
+    const cumSeries = (data.total[m.cumKey] || []).map((v) => tVolVal(v, m));
+    o.legend.show = false;
+    o.grid.top = 14;
+    o.series = [{
+      name: `${data.name || data.supplier} · ${m.label}`,
+      type: 'line', color: col, lineStyle: { width: 2.2 },
+      areaStyle: { color: col, opacity: 0.14 },
+      symbol: 'circle', showSymbol: fewPts, symbolSize: fewPts ? 7 : 5,
+      data: cumSeries,
+    }];
+    o.tooltip.formatter = (ps) => {
+      const i = ps[0].dataIndex;
+      const cum = tVolVal(data.total[m.cumKey][i], m);
+      const inc = tVolVal(data.total[m.incKey][i], m);
+      const incSign = inc > 0 ? '+' : '';
+      return `<div class="tt"><div class="t">${esc(labels[i])}</div>` +
+        `<div class="r"><i style="background:${col}"></i><span>Cumulative ${esc(m.label.toLowerCase())}</span><b>${esc(exactMwh(cum))}</b></div>` +
+        `<div class="r"><i style="background:transparent"></i><span>In this ${esc(bUnit)}</span><b>${incSign}${esc(exactMwh(inc))}</b></div>` +
+        `<div class="r tot"><i style="background:transparent"></i><span>Cum. turn-down</span><b>${esc(exactMwh(data.total.cum_down[i]))}</b></div>` +
+        `<div class="r"><i style="background:transparent"></i><span>Cum. turn-up</span><b>${esc(exactMwh(Math.abs(n0(data.total.cum_up[i]))))}</b></div>` +
+        `<div class="r"><i style="background:transparent"></i><span>Cum. net</span><b>${esc(exactMwh(data.total.cum_net[i]))}</b></div>` +
+        `<div class="r"><i style="background:transparent"></i><span>Cum. compensation</span><b>${esc(gbp(data.total.cum_comp[i]))}</b></div></div>`;
+    };
+    chart(chartEl).setOption(o, true);
+    return;
+  }
+
+  // Disaggregated by BMU
+  if (tSupState.bmuScope === 'top8' && bmus.length <= 8) tSupState.bmuScope = 'all';
+  if (tSupState.bmuScope !== 'all' && tSupState.bmuScope !== 'top8' && !bmus.some((b) => b.bmu === tSupState.bmuScope)) {
+    tSupState.bmuScope = 'all';
+  }
+  const scope = tSupState.bmuScope;
+  const selected = {};
+  bmus.forEach((b, idx) => {
+    const lbl = tBmuLabel(b);
+    selected[lbl] = scope === 'all' ? true : scope === 'top8' ? idx < 8 : b.bmu === scope;
+  });
+  o.grid.top = 38;
+  o.legend = { ...o.legend, show: true, type: 'scroll', selected };
+  o.series = bmus.map((b, idx) => {
+    const col = tBmuColour(idx);
+    const cumSeries = (b[m.cumKey] || []).map((v) => tVolVal(v, m));
+    return {
+      name: tBmuLabel(b), type: 'line', color: col,
+      stack: stacked ? 'bmu' : undefined,
+      areaStyle: stacked ? { opacity: 0.65 } : bmus.length === 1 ? { color: col, opacity: 0.14 } : undefined,
+      lineStyle: { width: stacked ? (idx < 8 ? 1.2 : 0.6) : (bmus.length === 1 ? 2.2 : 1.8) },
+      symbol: 'circle', showSymbol: fewPts, symbolSize: fewPts ? 6 : 4,
+      emphasis: { focus: 'series' },
+      data: cumSeries,
+    };
+  });
+  o.tooltip.formatter = (ps) => {
+    if (!ps?.length) return '';
+    const i = ps[0].dataIndex;
+    const allTotal = tVolVal(data.total[m.cumKey][i], m);
+    const allInc = tVolVal(data.total[m.incKey][i], m);
+    const items = ps.map((p) => {
+      const b = bmus[p.seriesIndex];
+      return { name: p.seriesName, color: p.color, val: p.value ?? 0, inc: tVolVal(b[m.incKey][i], m) ?? 0 };
+    });
+    const shownTotal = items.reduce((s, x) => s + x.val, 0);
+    const active = items.filter((x) => Math.abs(x.val) > 1e-9 || Math.abs(x.inc) > 1e-9)
+      .sort((a, b) => Math.abs(b.val) - Math.abs(a.val));
+    const MAX_ROWS = 12;
+    const head = active.slice(0, MAX_ROWS);
+    const rest = active.slice(MAX_ROWS);
+    const rowsHtml = head.length
+      ? head.map((x) => {
+        const shareTxt = m.nonNeg && allTotal > 1e-9 ? ` <span class="tt-sub">${esc(pct(x.val / allTotal))}</span>` : '';
+        const incTxt = Math.abs(x.inc) > 1e-9 ? ` <span class="tt-sub">(${x.inc > 0 ? '+' : ''}${esc(exactMwh(x.inc))})</span>` : '';
+        return `<div class="r"><i style="background:${x.color}"></i><span>${esc(x.name)}</span><b>${esc(exactMwh(x.val))}${shareTxt}${incTxt}</b></div>`;
+      }).join('')
+      : '<div class="r"><span>0.00 MWh cumulative so far</span></div>';
+    const restHtml = rest.length
+      ? `<div class="r"><i style="background:var(--other)"></i><span>and ${rest.length} other BMU${rest.length === 1 ? '' : 's'}</span><b>${esc(exactMwh(rest.reduce((s, x) => s + x.val, 0)))}</b></div>`
+      : '';
+    const allShown = ps.length === bmus.length;
+    const incSign = allInc > 0 ? '+' : '';
+    const totHtml = allShown
+      ? `<div class="r tot"><span>Total (${bmus.length} BMU${bmus.length === 1 ? '' : 's'})</span><b>${esc(exactMwh(allTotal))} <span class="tt-sub">(${incSign}${esc(exactMwh(allInc))} in ${esc(bUnit)})</span></b></div>`
+      : `<div class="r tot"><span>Shown (${ps.length} of ${bmus.length} BMUs)</span><b>${esc(exactMwh(shownTotal))}</b></div>` +
+        `<div class="r"><span>All BMUs total</span><b>${esc(exactMwh(allTotal))}</b></div>`;
+    return `<div class="tt"><div class="t">${esc(labels[i])}</div>${rowsHtml}${restHtml}${totHtml}</div>`;
+  };
+  chart(chartEl).setOption(o, true);
+
+  // BMU focus bar + expandable full BMU table (handles 1 BMU and up to 37+ BMUs cleanly)
+  const foot = $('#tSupBmuFoot');
+  if (bmus.length === 1) {
+    const b = bmus[0];
+    const extraName = b.name && b.name !== b.bmu ? ` (${b.name})` : '';
+    foot.innerHTML = `<div class="tsup-bmu-bar small muted">1 affected BMU: <b style="color:var(--ink)">${esc(tBmuLabel(b))}</b>${esc(extraName)}.</div>`;
+    return;
+  }
+  const soloBmu = scope !== 'all' && scope !== 'top8' ? bmus.find((b) => b.bmu === scope) : null;
+  foot.innerHTML = `
+    <div class="tsup-bmu-bar">
+      ${bmus.length > 8 || scope !== 'all' ? `<div class="seg" role="group" aria-label="BMU subset">
+        <button type="button" id="tBmuAll" class="${scope === 'all' ? 'on' : ''}" aria-pressed="${scope === 'all'}">All (${bmus.length})</button>
+        ${bmus.length > 8 ? `<button type="button" id="tBmuTop8" class="${scope === 'top8' ? 'on' : ''}" aria-pressed="${scope === 'top8'}">Top 8</button>` : ''}
+      </div>` : ''}
+      ${soloBmu ? `<span class="tsup-bmu-solo">Focused on <b>${esc(tBmuLabel(soloBmu))}</b></span>` : ''}
+      <span class="small muted">${hasMixedSigns ? 'Net volumes include both positive and negative BMUs, so each BMU is plotted as a line. ' : ''}Click legend items to toggle BMUs, or use the table below to isolate one.</span>
+    </div>
+    <details class="tsup-bmu-details" id="tSupBmuDetails"${tSupState.bmuTableOpen ? ' open' : ''}>
+      <summary>All ${bmus.length} BMUs — exact totals and shares (click a row to isolate on chart)</summary>
+      <div id="tSupBmuTable"></div>
+    </details>`;
+  if ($('#tBmuAll')) $('#tBmuAll').onclick = () => { tSupState.bmuScope = 'all'; drawSupCum(); };
+  if ($('#tBmuTop8')) $('#tBmuTop8').onclick = () => { tSupState.bmuScope = 'top8'; drawSupCum(); };
+  $('#tSupBmuDetails').addEventListener('toggle', (e) => { tSupState.bmuTableOpen = e.target.open; });
+
+  const shareDenom = m.nonNeg ? tVolVal(t[m.totKey], m) : t.gross;
+  const bmuRows = bmus.map((b, idx) => {
+    const bt = b.totals || {};
+    const metricVal = tVolVal(bt[m.totKey], m);
+    return {
+      bmu: b.bmu, name: b.name, gspn: tGsp(b.gsp), col: tBmuColour(idx),
+      gross: bt.gross, down: bt.down, upa: Math.abs(n0(bt.up)), net: bt.net, comp: bt.comp,
+      share: shareDenom ? (m.nonNeg ? metricVal / shareDenom : bt.gross / shareDenom) : null,
+      n_vtps: bt.n_vtps, n_periods: bt.n_periods,
+    };
+  });
+  table($('#tSupBmuTable'), [
+    { key: 'bmu', label: 'BMU', cls: 'wrap', html: (r) => `<span class="tag"><span class="dot" style="background:${r.col}"></span>${esc(r.bmu)}${r.name && r.name !== r.bmu ? ` <span class="muted small">${esc(r.name)}</span>` : ''}</span>` },
+    { key: 'gspn', label: 'GSP group', cls: 'hide-sm', tip: 'gspgroup' },
+    { key: 'gross', label: 'Total moved', num: true, fmt: exactMwh },
+    { key: 'down', label: 'Turn-down', num: true, fmt: exactMwh, tip: 'vtpdown' },
+    { key: 'upa', label: 'Turn-up', num: true, fmt: exactMwh, cls: 'hide-sm', tip: 'vtpup' },
+    { key: 'net', label: 'Net', num: true, fmt: exactMwh, cls: 'hide-sm' },
+    { key: 'share', label: 'Share', num: true, fmt: pct },
+    { key: 'comp', label: 'Compensation', num: true, fmt: (x) => gbp(x), cls: 'hide-sm', tip: 'vtpcomp' },
+  ], bmuRows, {
+    onRow: (r) => { tSupState.bmuScope = tSupState.bmuScope === r.bmu ? 'all' : r.bmu; drawSupCum(); },
+    rowCls: (r) => (tSupState.bmuScope === r.bmu ? 'sel' : ''),
+    rowId: (r) => r.bmu,
+    rowTip: (r) => (tSupState.bmuScope === r.bmu ? 'Show all BMUs again' : `Isolate ${r.bmu} on the cumulative chart`),
+    sort: { key: 'gross', desc: true },
+  });
 }
 
 async function tSunits(el) {
@@ -4228,7 +4599,7 @@ async function tSunits(el) {
     ...T_COLS,
     ...(state.vu ? [] : [{ key: 'n_units', label: 'VTP units', num: true, cls: 'hide-sm', tip: 'vtpunit' }]),
     ...(state.vp ? [] : [{ key: 'n_vtps', label: 'VTPs', num: true, tip: 'vtpparty' }]),
-  ], rows, { onRow: state.vs ? null : (r) => drill({ vs: r.supplier }), rowTip: state.vs ? null : (r) => `Narrow the tab to ${r.name}'s customers`,
+  ], rows, { onRow: state.vs ? null : (r) => drill({ vs: r.supplier, vsc: r.supplier }), rowTip: state.vs ? null : (r) => `Narrow the tab to ${r.name}'s customers and show its cumulative graph`,
     sort: { key: 'gross', desc: true }, limit: 300 });
 }
 

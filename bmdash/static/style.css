@@ -114,7 +114,8 @@ th { position: sticky; top: 0; background: var(--surface); color: var(--ink2); f
 td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 tbody tr.click { cursor: pointer; }
 tbody tr.click:hover { background: var(--wash); }
-#rDetail { scroll-margin-top: 170px; }
+tbody tr.click:focus-visible { outline: 2px solid var(--s1); outline-offset: -2px; background: var(--wash); }
+#rDetail, #tSupDetail { scroll-margin-top: 170px; }
 tbody tr.sel, tbody tr.sel:hover { background: var(--wash); box-shadow: inset 3px 0 0 var(--s1); }
 td.wrap { white-space: normal; min-width: 150px; }
 .tag { display: inline-flex; align-items: center; gap: 6px; }
@@ -236,3 +237,25 @@ button.btn.small { padding: 3px 10px; font-size: 12px; }
 .vtp-sel { margin-top: 6px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .vtp-roles { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 3px; }
 .role { font-size: 11px; padding: 1px 7px; border-radius: 999px; background: var(--wash); color: var(--ink2); white-space: nowrap; }
+
+/* VTP supplier cumulative volume drill-down */
+.tsup-row-name { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.tsup-cue { flex: none; font-size: 11px; color: var(--muted); opacity: .75; transition: color .12s, opacity .12s; white-space: nowrap; }
+#tSup tbody tr.click:hover .tsup-cue, #tSup tbody tr.click:focus-visible .tsup-cue { color: var(--s1); opacity: 1; }
+#tSup tbody tr.sel .tsup-cue { color: var(--s1); font-weight: 600; opacity: 1; }
+.tsup-detail { margin-top: 14px; border-color: var(--axis); }
+.tsup-detail .card-head { margin-bottom: 10px; }
+.tsup-stats { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 4px; font-size: 12px; color: var(--ink2); }
+.tsup-stats b { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
+.tsup-bmu-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--grid); }
+.tsup-bmu-details { margin-top: 10px; border-top: 1px solid var(--grid); padding-top: 8px; }
+.tsup-bmu-details summary { cursor: pointer; font-size: 12px; color: var(--ink2); user-select: none; }
+.tsup-bmu-details summary:hover { color: var(--ink); }
+.tsup-bmu-details .table-wrap { max-height: 320px; margin-top: 8px; }
+.tsup-bmu-solo { font-size: 12px; color: var(--s1); }
+.tsup-err { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 36px 12px; color: var(--muted); text-align: center; }
+.tt .r .tt-sub { color: var(--muted); font-size: 11px; margin-left: 4px; font-weight: 400; }
+@media (max-width: 700px) {
+  .tsup-detail { margin-top: 10px; }
+  .tsup-cue { display: none; }
+}
