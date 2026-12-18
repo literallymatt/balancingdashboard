@@ -110,3 +110,46 @@ class Elexon:
             if not hung:
                 await asyncio.sleep(min(30.0, 0.5 * 2**attempt) + random.random() * 0.3)
         raise RuntimeError(f"Elexon request failed after {self._retries} attempts: {path}: {last!r}")
+
+    async def stream_into(self, path: str, make_sink, *, missing: tuple[int, ...] = (404,),
+                          chunk_size: int = 262144, read_timeout: float = 30.0, deadline: float = 360.0,
+                          retries: int = 3, cancel_check=None):
+        """Stream a large response (e.g. SAA-I014 bm-unit-level, ~400 MB) in constant memory.
+
+        Calls `sink = make_sink()` at the start of each attempt, feeds `bytes` chunks via `sink.feed(chunk)`,
+        and returns `sink.finish()` on HTTP 200 or `None` when status is in `missing`.
+        """
+        last: Exception | None = None
+        for attempt in range(retries):
+            if cancel_check and cancel_check():
+                raise asyncio.CancelledError("cancelled")
+            sink = make_sink()
+            status: int | None = None
+            err_body = ""
+            async with self._sem:
+                self.requests += 1
+                try:
+                    async with asyncio.timeout(deadline):
+                        async with self._client.stream(
+                                "GET", path, timeout=httpx.Timeout(read_timeout, connect=10.0)) as r:
+                            status = r.status_code
+                            if status == 200:
+                                async for chunk in r.aiter_bytes(chunk_size=chunk_size):
+                                    if cancel_check and cancel_check():
+                                        raise asyncio.CancelledError("cancelled")
+                                    sink.feed(chunk)
+                                return sink.finish()
+                            if status in missing:
+                                return None
+                            err_body = (await r.aread()).decode("utf-8", errors="replace")[:300]
+                except asyncio.CancelledError:
+                    raise
+                except (httpx.TimeoutException, TimeoutError, httpx.HTTPError) as e:
+                    last = e
+                    status = None
+            if status is not None:
+                if status not in RETRY_STATUS:
+                    raise RuntimeError(f"Elexon {status} for {path}: {err_body}")
+                last = RuntimeError(f"Elexon {status} for {path}")
+            await asyncio.sleep(min(30.0, 1.0 * 2**attempt) + random.random() * 0.3)
+        raise RuntimeError(f"Elexon stream failed after {retries} attempts: {path}: {last!r}")

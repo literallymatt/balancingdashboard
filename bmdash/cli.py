@@ -24,6 +24,7 @@ def main() -> None:
     i.add_argument("--force", action="store_true", help="re-fetch days already held")
     i.add_argument("--concurrency", type=int, default=16, help="simultaneous HTTP requests")
     i.add_argument("--no-settlement", action="store_true", help="skip the settlement data (Elexon SAA-I014) for the VTPs tab")
+    i.add_argument("--baselines", action="store_true", help="also fetch VTP Submitted/Settlement Expected Volume (SEV) baselines and actual metered volumes from SAA-I014 bm-unit-level (~400 MB/day)")
     i.add_argument("--parallel-days", type=int, default=8, help="settlement days fetched at once (each holds about 30 MB of JSON while it is parsed)")
 
     c = sub.add_parser("costs", help="fetch system-level balancing costs (NESO, Elexon BSAD, EAC), network constraint data, REMIT outage messages, interconnector trades and flows and Demand Flexibility Service events for the Total costs, Constraints, REMIT, Interconnectors and DFS tabs")
@@ -60,10 +61,19 @@ def main() -> None:
         else:
             print(f"  {d}  {res['rows']:>6} VTP rows (settlement run {res['run']})", flush=True)
 
+    def on_bmu_day(d, res) -> None:
+        if res is None:
+            print(f"  {d}  VTP baselines not published yet", flush=True)
+        elif "error" in res:
+            print(f"  {d}  VTP baselines failed: {res['error']}", flush=True)
+        else:
+            print(f"  {d}  {res['rows']:>6} VTP baseline rows (settlement run {res['run']})", flush=True)
+
     print(f"Ingesting {start} .. {end}")
     job = asyncio.run(ingest.run(start, end, force=a.force, concurrency=a.concurrency,
                                  parallel_days=a.parallel_days, on_day=on_day,
-                                 settlement=not a.no_settlement, on_vtp_day=on_vtp_day))
+                                 settlement=not a.no_settlement, on_vtp_day=on_vtp_day,
+                                 baselines=a.baselines, on_bmu_day=on_bmu_day))
     d = job.as_dict()
     print(f"Done: {d['done'] - len(d['failed'])}/{d['total']} days, {d['requests']} requests, "
           f"{d['rows']} rows in {d['elapsed']}s")
@@ -72,6 +82,11 @@ def main() -> None:
         print(f"Settlement data (VTPs tab): {got}/{d['vtp_total']} days"
               + (f", {len(d['vtp_unpublished'])} not published yet" if d["vtp_unpublished"] else "")
               + (f" - {d['vtp_error']}" if d["vtp_error"] else ""))
+    if d["vtp_bmu_total"]:
+        got = d["vtp_bmu_total"] - len(d["vtp_bmu_unpublished"])
+        print(f"VTP baselines (SEV & actual): {got}/{d['vtp_bmu_total']} days"
+              + (f", {len(d['vtp_bmu_unpublished'])} not published yet" if d["vtp_bmu_unpublished"] else "")
+              + (f" - {d['vtp_bmu_error']}" if d["vtp_bmu_error"] else ""))
     if d["failed"]:
         print("Failed days:", ", ".join(sorted(d["failed"])), "-", d["error"])
         raise SystemExit(1)

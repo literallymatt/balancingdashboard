@@ -256,6 +256,11 @@ class Job:
     vtp_done: int = 0
     vtp_unpublished: list[str] = field(default_factory=list)
     vtp_error: str = ""
+    # Optional BM-unit-level SEV baselines & actual metered volumes (~400 MB/day, fetched when requested).
+    vtp_bmu_total: int = 0
+    vtp_bmu_done: int = 0
+    vtp_bmu_unpublished: list[str] = field(default_factory=list)
+    vtp_bmu_error: str = ""
 
     def as_dict(self) -> dict:
         d = dict(self.__dict__)
@@ -265,11 +270,12 @@ class Job:
 
 async def run(a: date, b: date, *, force: bool = False, concurrency: int = 16,
               parallel_days: int = 8, job: Job | None = None, on_day=None, settlement: bool = True,
-              on_vtp_day=None) -> Job:
+              on_vtp_day=None, baselines: bool = False, on_bmu_day=None) -> Job:
     job = job or Job()
     job.__dict__.update(start=a.isoformat(), end=b.isoformat(), running=True, done=0, failed=[],
                         rows=0, requests=0, error="", started_at=time.time(), finished_at=0.0, last="",
-                        vtp_total=0, vtp_done=0, vtp_unpublished=[], vtp_error="")
+                        vtp_total=0, vtp_done=0, vtp_unpublished=[], vtp_error="",
+                        vtp_bmu_total=0, vtp_bmu_done=0, vtp_bmu_unpublished=[], vtp_bmu_error="")
     store.ensure_layout()
     days = days_needed(a, b, force)
     days.sort(reverse=True)  # newest first: the most useful data lands first
@@ -299,7 +305,10 @@ async def run(a: date, b: date, *, force: bool = False, concurrency: int = 16,
 
             await asyncio.gather(*(one(d) for d in days))
             if settlement:
-                await vtp.run(api, daterange(a, min(b, datetime.now(LONDON).date())), force=force, job=job, on_day=on_vtp_day)
+                vtp_days = daterange(a, min(b, datetime.now(LONDON).date()))
+                await vtp.run(api, vtp_days, force=force, job=job, on_day=on_vtp_day)
+                if baselines:
+                    await vtp.run_bmu(api, vtp_days, force=force, job=job, on_day=on_bmu_day)
                 job.requests = api.requests
     finally:
         job.running = False
