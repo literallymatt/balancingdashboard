@@ -14,6 +14,14 @@ Three of Elexon's settlement reports per settlement day, for the latest settleme
 - ``settlement-period-level``: SSC, system and market prices and system totals per period (``data/vtp_sp/<day>``).
 - ``party-level``: each party's daily supplier and VLP compensation cashflows, sccp and scvp (``data/vtp_party/<day>``).
 
+Optionally (on demand from the VTPs tab, the Data tab checkbox, or ``bmdash ingest --baselines``), a fourth report:
+
+- ``bm-unit-level``: per secondary BM unit (``V__``) x settlement period, the Settlement/Submitted Expected Volume
+  (``sevij``, baseline) and actual metered volume (``qmij``), plus deviation (``qdei2j``), compensation volume
+  (``qcviji2``), delivered volume (``qsdij``), FPN (``fpnij``) and balancing services volume (``qbs``). Stored as
+  ``data/vtp_bmu/<day>.parquet``. Because Elexon serves all BM units in one ~400 MB JSON file per day, it is
+  stream-parsed in constant memory and fetched separately from the ~7 MB/day default settlement pull.
+
 Settlement data is published about five working days after the day (the Interim Information run), then re-run (SF,
 R1 ... RF) over the following year. A day is fetched once, with the latest run available; ``--force`` fetches it again.
 Party names come from Elexon's list of BSC signatories (``data/vtp_parties.parquet``), with the BM unit reference data
@@ -23,6 +31,7 @@ from __future__ import annotations
 
 import asyncio
 import html as html_lib
+import json
 import re
 import time
 from datetime import date, datetime
@@ -47,6 +56,8 @@ SCHEMAS = {
     "vtp_sp": pa.schema([("settlement_date", D), ("sp", I16), ("ssc", F), ("sbp", F), ("ssp", F), ("mpj", F),
                          ("qcvj", F), ("sccj", F), ("scvj", F), ("demand", F), ("run", S)]),
     "vtp_party": pa.schema([("settlement_date", D), ("party_id", S), ("sccp", F), ("scvp", F), ("run", S)]),
+    "vtp_bmu": pa.schema([("settlement_date", D), ("sp", I16), ("sec_unit", S), ("sec_party", S), ("gsp", S),
+                          ("sev", F), ("qm", F), ("qde", F), ("qcv", F), ("qsd", F), ("fpn", F), ("qbs", F), ("run", S)]),
 }
 PARTY_SCHEMA = pa.schema([("party_id", S), ("name", S), ("roles", S)])
 _DAY = re.compile(r"^(\d{4}-\d{2}-\d{2})\.parquet$")
@@ -57,6 +68,15 @@ def _f(v) -> float:
         return float(v or 0)
     except (TypeError, ValueError):
         return 0.0
+
+
+def _f_opt(v) -> float | None:
+    if v is None:
+        return None
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return None
 
 
 def _table(schema: pa.Schema, rows: list[dict]) -> pa.Table:
@@ -83,6 +103,35 @@ def held() -> list[str]:
     if not folder.exists():
         return []
     return sorted(m.group(1) for p in folder.iterdir() if (m := _DAY.match(p.name)))
+
+
+def held_bmu() -> list[str]:
+    """Settlement days with BM-unit-level baseline (SEV) and actual metered data held."""
+    folder = store.DATA / "vtp_bmu"
+    if not folder.exists():
+        return []
+    return sorted(m.group(1) for p in folder.iterdir() if (m := _DAY.match(p.name)))
+
+
+def bmu_days_needed(days: list[date], force: bool = False) -> list[date]:
+    have = set(held_bmu())
+    return [d for d in days if force or d.isoformat() not in have]
+
+
+def _held_run_for(d: date) -> str | None:
+    """Return the settlement run already used for `d` in vtp_sp, if held, so bm-unit-level matches it directly."""
+    p = store.day_path("vtp_sp", d)
+    if not p.exists():
+        return None
+    try:
+        t = pq.read_table(p, columns=["run"])
+        if t.num_rows > 0:
+            v = t.column("run")[0].as_py()
+            if v:
+                return str(v)
+    except Exception:  # noqa: BLE001
+        return None
+    return None
 
 
 def runs_for(d: date, today: date) -> list[str]:
@@ -217,6 +266,206 @@ async def run(api: Elexon, days: list[date], *, force: bool = False, job=None, o
             finally:
                 if job is not None:
                     job.vtp_done += 1
+
+    await asyncio.gather(*(one(d) for d in todo))
+
+
+# ---------------------------------------------------------------- bm-unit-level (SEV baselines & actual metered)
+
+_RE_PARTY = re.compile(rb'"bscPartyId"\s*:\s*"([^"]+)"')
+_RE_SP = re.compile(rb'"sp"\s*:\s*(\d+)')
+
+
+def _bmu_row(d: date, run: str, party_id: str, sp: int, obj: dict) -> dict | None:
+    sec = obj.get("bmUnitId") or ""
+    if not sec.startswith("V__"):
+        return None
+    sev = _f_opt(obj.get("sevij"))
+    qm = _f_opt(obj.get("qmij"))
+    qde = _f_opt(obj.get("qdei2j"))
+    qcv = _f_opt(obj.get("qcviji2"))
+    if sev is None and abs(qm or 0.0) < 1e-9 and abs(qcv or 0.0) < 1e-9 and abs(qde or 0.0) < 1e-9:
+        return None
+    gsp = sec[3] if len(sec) > 3 and sec[1:3] == "__" else ""
+    return {
+        "settlement_date": d, "sp": int(sp), "sec_unit": sec, "sec_party": party_id, "gsp": gsp,
+        "sev": sev, "qm": qm, "qde": qde, "qcv": qcv,
+        "qsd": _f(obj.get("qsdij")), "fpn": _f(obj.get("fpnij")), "qbs": _f(obj.get("qbs")), "run": run,
+    }
+
+
+def parse_bm_unit_level(doc: dict, d: date, run: str) -> list[dict]:
+    """Extract secondary BM unit (V__) baseline and metered rows from a parsed SAA-I014 bm-unit-level document."""
+    rows = []
+    for p in doc.get("bscParties") or []:
+        pid = p.get("bscPartyId") or ""
+        for sp_obj in p.get("bmUnitSettlementPeriods") or []:
+            sp = int(sp_obj["sp"])
+            for u in sp_obj.get("bmUnitPeriodData") or []:
+                row = _bmu_row(d, run, pid, sp, u)
+                if row is not None:
+                    rows.append(row)
+    return rows
+
+
+class BmuStreamParser:
+    """Constant-memory streaming parser for Elexon's ~400 MB SAA-I014 bm-unit-level JSON.
+
+    Keeps only secondary BM units (ids starting ``V__``) so memory stays in the single-digit MBs.
+    Handles both Elexon's pretty-printed JSON (streaming line-by-line) and compact single-line JSON.
+    """
+
+    def __init__(self, d: date, run: str):
+        self.d = d
+        self.run = run
+        self._mode: str | None = None
+        self._raw = bytearray()
+        self._carry = b""
+        self._depth = 0
+        self._cur_party = ""
+        self._cur_sp = 0
+        self._in_v = False
+        self._v_buf: list[bytes] = []
+        self._rows: list[dict] = []
+
+    def _emit_v(self, raw_obj: bytes) -> None:
+        obj = json.loads(raw_obj.rstrip().rstrip(b","))
+        row = _bmu_row(self.d, self.run, self._cur_party, self._cur_sp, obj)
+        if row is not None:
+            self._rows.append(row)
+
+    def _feed_line(self, line: bytes) -> None:
+        opens = line.count(b"{")
+        closes = line.count(b"}")
+        if self._in_v:
+            self._v_buf.append(line)
+            self._depth += opens - closes
+            if self._depth <= 3:
+                self._emit_v(b"\n".join(self._v_buf))
+                self._in_v = False
+                self._v_buf = []
+            return
+        self._depth += opens - closes
+        if b'"bmUnitId"' in line and b'"V__' in line and (self._depth == 4 or (opens > 0 and self._depth == 3)):
+            if opens > 0:
+                start = line.find(b"{")
+                part = line[start:]
+                if self._depth <= 3:
+                    self._emit_v(part)
+                else:
+                    self._in_v = True
+                    self._v_buf = [part]
+            else:
+                self._in_v = True
+                self._v_buf = [b"{", line]
+            return
+        if self._depth == 2 and b'"bscPartyId"' in line:
+            m = _RE_PARTY.search(line)
+            if m:
+                self._cur_party = m.group(1).decode("ascii", errors="replace")
+        elif self._depth == 3 and b'"sp"' in line:
+            m = _RE_SP.search(line)
+            if m:
+                self._cur_sp = int(m.group(1))
+
+    def feed(self, chunk: bytes) -> None:
+        if not chunk:
+            return
+        if self._mode is None:
+            self._carry += chunk
+            if b"\n" in self._carry:
+                self._mode = "pretty"
+                data, self._carry = self._carry, b""
+                self._feed_pretty(data)
+            elif len(self._carry) >= 4096:
+                self._mode = "compact"
+                self._raw.extend(self._carry)
+                self._carry = b""
+            return
+        if self._mode == "compact":
+            self._raw.extend(chunk)
+        else:
+            self._feed_pretty(chunk)
+
+    def _feed_pretty(self, chunk: bytes) -> None:
+        data = self._carry + chunk
+        lines = data.split(b"\n")
+        self._carry = lines.pop()
+        for line in lines:
+            self._feed_line(line)
+
+    def finish(self) -> list[dict]:
+        if self._mode is None:
+            if not self._carry.strip():
+                return []
+            return parse_bm_unit_level(json.loads(self._carry), self.d, self.run)
+        if self._mode == "compact":
+            return parse_bm_unit_level(json.loads(self._raw), self.d, self.run)
+        if self._carry:
+            self._feed_line(self._carry)
+            self._carry = b""
+        return self._rows
+
+
+async def ingest_bmu_day(api: Elexon, d: date, today: date, *, run: str | None = None,
+                         cancel_check=None) -> dict | None:
+    """Stream-fetch one day's SAA-I014 bm-unit-level report and store V__ SEV baselines & actual metered volumes."""
+    if run is None:
+        run = _held_run_for(d)
+    if run is None:
+        for cand in runs_for(d, today):
+            if cancel_check and cancel_check():
+                raise asyncio.CancelledError("cancelled")
+            party = await _report(api, "party-level", d, cand)
+            if party is not None:
+                run = cand
+                break
+        else:
+            return None
+    url = f"{SAA}/bm-unit-level/{d.isoformat()}/{run}"
+    rows = await api.stream_into(url, lambda: BmuStreamParser(d, run), missing=(400, 404), cancel_check=cancel_check)
+    if rows is None:
+        return None
+    _write("vtp_bmu", d, rows)
+    return {"date": d.isoformat(), "run": run, "rows": len(rows)}
+
+
+async def run_bmu(api: Elexon, days: list[date], *, force: bool = False, job=None, on_day=None,
+                  parallel: int = 2, cancel_check=None) -> None:
+    """Fetch BM-unit-level SEV baseline & actual metered data for `days` (newest first)."""
+    ensure_layout()
+    todo = sorted(bmu_days_needed(days, force), reverse=True)
+    from .ingest import LONDON
+    today = datetime.now(LONDON).date()
+    if job is not None:
+        job.vtp_bmu_total = len(todo)
+        job.vtp_bmu_done = 0
+        job.vtp_bmu_unpublished = []
+        job.vtp_bmu_error = ""
+    sem = asyncio.Semaphore(parallel)
+
+    async def one(d: date) -> None:
+        async with sem:
+            if cancel_check and cancel_check():
+                return
+            if job is not None and hasattr(job, "vtp_bmu_current"):
+                job.vtp_bmu_current = d.isoformat()
+            try:
+                res = await ingest_bmu_day(api, d, today, cancel_check=cancel_check)
+                if res is None and job is not None:
+                    job.vtp_bmu_unpublished.append(d.isoformat())
+                if on_day:
+                    on_day(d, res)
+            except asyncio.CancelledError:
+                return
+            except Exception as e:
+                if job is not None:
+                    job.vtp_bmu_error = f"{d}: {e}"
+                if on_day:
+                    on_day(d, {"error": str(e)})
+            finally:
+                if job is not None and not (cancel_check and cancel_check()):
+                    job.vtp_bmu_done += 1
 
     await asyncio.gather(*(one(d) for d in todo))
 

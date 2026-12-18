@@ -5,6 +5,7 @@ import asyncio
 import json
 import math
 import threading
+import time
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
@@ -895,12 +896,44 @@ def _price_stats(start: date, end: date) -> dict:
                 [px["mpj_q75"], start, end])[0])
     return px
 VTP_DIMS = {"party": "sec_party", "unit": "sec_unit", "supplier": "pri_party", "sunit": "pri_unit", "gsp": "gsp"}
+VTP_BMU_DIMS = {"party": "sec_party", "unit": "sec_unit", "gsp": "gsp"}
 VTP_GROUPS = {**VTP_DIMS, "direction": "CASE WHEN qcv >= 0 THEN 'down' ELSE 'up' END"}
 VTP_MEASURES = """
     sum(qcv) FILTER (qcv > 0) AS down, sum(qcv) FILTER (qcv < 0) AS up,
     sum(comp) FILTER (qcv > 0) AS comp_down, sum(comp) FILTER (qcv < 0) AS comp_up,
     sum(qsd) AS delivered
 """
+VTP_BMU_BASE = """
+SELECT b.settlement_date, b.sp, b.sec_unit, b.sec_party, b.gsp, b.sev, b.qm, b.qde, b.qcv, b.qsd, b.fpn, b.qbs,
+       coalesce(sn.name, b.sec_party) AS sec_name
+FROM vtp_bmu b LEFT JOIN party_names sn ON sn.party_id = b.sec_party
+"""
+
+
+def _parse_filter_vals(raw: str | None) -> list[str]:
+    return [v for v in (raw or "").split("|") if v]
+
+
+def _vtp_bmu_where(start: date, end: date, *, party: str | None = None, unit: str | None = None,
+                   supplier: str | None = None, sunit: str | None = None, gsp: str | None = None,
+                   scope: str = "active") -> tuple[str, list] | None:
+    """WHERE clause and params for vtp_bmu queries; None when a supplier filter is active (SEV is VTP-unit level)."""
+    if _parse_filter_vals(supplier) or _parse_filter_vals(sunit):
+        return None
+    where = ["settlement_date BETWEEN ? AND ?", "sev IS NOT NULL"]
+    params: list = [start, end]
+    has_party_or_unit = False
+    for dim, raw in (("party", party), ("unit", unit), ("gsp", gsp)):
+        vals = _parse_filter_vals(raw)
+        if vals:
+            if dim in ("party", "unit"):
+                has_party_or_unit = True
+            where.append(f"{VTP_BMU_DIMS[dim]} IN ({','.join('?' * len(vals))})")
+            params += vals
+    if scope == "active" and not has_party_or_unit:
+        where.append("sec_unit IN (SELECT DISTINCT sec_unit FROM vtp WHERE settlement_date BETWEEN ? AND ? AND qcv <> 0)")
+        params += [start, end]
+    return " AND ".join(where), params
 
 
 def vtp_filters(start: date = Query(alias="from"), end: date = Query(alias="to"), party: str | None = None,
@@ -918,6 +951,7 @@ def vtp_filters(start: date = Query(alias="from"), end: date = Query(alias="to")
 @app.get("/api/vtp/meta")
 def vtp_meta():
     held = vtp.held()
+    bmu_held = vtp.held_bmu()
     runs = q("SELECT run, count(DISTINCT settlement_date) AS n FROM vtp_sp GROUP BY run ORDER BY run")
     # Every secondary party held, with its BM lead party name when it also has VLP units in the BM (for links).
     parties = q(f"""SELECT sec_party AS id, any_value(sec_name) AS name,
@@ -926,11 +960,18 @@ def vtp_meta():
                     bool_or(qcv <> 0) AS active
                     FROM ({VTP_BASE}) GROUP BY sec_party""")
     return {"min": held[0] if held else None, "max": held[-1] if held else None, "n": len(held),
+            "bmu_min": bmu_held[0] if bmu_held else None, "bmu_max": bmu_held[-1] if bmu_held else None,
+            "bmu_n": len(bmu_held), "bmu_days": bmu_held,
             "runs": {r["run"]: r["n"] for r in runs}, "parties": parties}
 
 
 @app.get("/api/vtp/summary")
-def vtp_summary(f: Filters = Depends(vtp_filters)):
+def vtp_summary(start: date = Query(alias="from"), end: date = Query(alias="to"), party: str | None = None,
+                unit: str | None = None, supplier: str | None = None, sunit: str | None = None,
+                gsp: str | None = None, scope: str = "active"):
+    if scope not in ("active", "all"):
+        raise HTTPException(400, "bad scope")
+    f = vtp_filters(start, end, party=party, unit=unit, supplier=supplier, sunit=sunit, gsp=gsp)
     px = _price_stats(*f.params[:2])
     row = q(f"""WITH f AS ({VTP_BASE}) SELECT {VTP_MEASURES}, {VTP_TIMING},
                 count(DISTINCT sec_party) FILTER (qcv <> 0) AS n_vtps, count(DISTINCT sec_unit) FILTER (qcv <> 0) AS n_units,
@@ -939,6 +980,18 @@ def vtp_summary(f: Filters = Depends(vtp_filters)):
     row.update(px)
     row.update(q("""SELECT count(DISTINCT settlement_date) AS days_held, sum(scvj) AS system_comp,
                     avg(ssc) AS avg_ssc FROM vtp_sp WHERE settlement_date BETWEEN ? AND ?""", f.params[:2])[0])
+    bmu_days = q("SELECT count(DISTINCT settlement_date) AS bmu_days FROM vtp_bmu WHERE settlement_date BETWEEN ? AND ?",
+                 [start, end])[0]["bmu_days"]
+    row["bmu_days"] = bmu_days
+    bw = _vtp_bmu_where(start, end, party=party, unit=unit, supplier=supplier, sunit=sunit, gsp=gsp, scope=scope)
+    if bw is None:
+        row.update({"bmu_available": False, "sev": None, "qm": None, "dev": None, "bmu_units": 0})
+    else:
+        wsql, wparams = bw
+        brow = q(f"""SELECT sum(sev) AS sev, sum(qm) AS qm, sum(qm - sev) AS dev,
+                     count(DISTINCT sec_unit) AS bmu_units FROM vtp_bmu WHERE {wsql}""", wparams)[0]
+        row["bmu_available"] = True
+        row.update(brow)
     return row
 
 
@@ -986,11 +1039,62 @@ def vtp_heatmap(f: Filters = Depends(vtp_filters)):
     return {"rows": _clean(rows)}
 
 
+@app.get("/api/vtp/baselines")
+def vtp_baselines(start: date = Query(alias="from"), end: date = Query(alias="to"), party: str | None = None,
+                  unit: str | None = None, supplier: str | None = None, sunit: str | None = None,
+                  gsp: str | None = None, bucket: str = "day", group: str = "none", top: int = 8,
+                  scope: str = "active"):
+    """Submitted/Settlement Expected Volume (SEV) baselines and actual metered volumes per time bucket (or heatmap)."""
+    if (bucket != "heatmap" and bucket not in BUCKETS) or (group != "none" and group not in VTP_BMU_DIMS) or scope not in ("active", "all"):
+        raise HTTPException(400, "bad bucket, group or scope")
+    days_held = q("SELECT count(DISTINCT settlement_date) AS n FROM vtp_bmu WHERE settlement_date BETWEEN ? AND ?",
+                  [start, end])[0]["n"]
+    total_days = q("SELECT count(DISTINCT settlement_date) AS n FROM vtp_sp WHERE settlement_date BETWEEN ? AND ?",
+                   [start, end])[0]["n"]
+    bw = _vtp_bmu_where(start, end, party=party, unit=unit, supplier=supplier, sunit=sunit, gsp=gsp, scope=scope)
+    if bw is None:
+        return {"available": False, "reason": "supplier_filter", "days_held": days_held, "total_days": total_days,
+                "rows": [], "groups": [], "names": {}}
+    wsql, wparams = bw
+    if bucket == "heatmap":
+        rows = q(f"""WITH b AS ({VTP_BMU_BASE}) SELECT settlement_date AS d, sp,
+                     sum(sev) AS sev, sum(qm) AS qm, sum(qm - sev) AS dev, sum(qde) AS qde
+                     FROM b WHERE {wsql} GROUP BY 1, 2 ORDER BY 1, 2""", wparams)
+        return {"available": True, "days_held": days_held, "total_days": total_days,
+                "rows": _clean(rows), "groups": [], "names": {}}
+    bexpr = BUCKETS[bucket]
+    names: dict[str, str] = {}
+    if group == "none":
+        gexpr, params, keep, folded = "'All'", wparams, ["All"], False
+    else:
+        g = VTP_BMU_DIMS[group]
+        ranked = q(f"""WITH b AS ({VTP_BMU_BASE}) SELECT {g} AS g, sum(abs(sev)) + sum(abs(coalesce(qm, 0))) AS m,
+                       any_value(CASE '{group}' WHEN 'party' THEN sec_name ELSE NULL END) AS name
+                       FROM b WHERE {wsql} GROUP BY ALL HAVING sum(abs(sev)) + sum(abs(coalesce(qm, 0))) > 0
+                       ORDER BY m DESC""", wparams)
+        names = {r["g"]: r["name"] for r in ranked if r["name"]}
+        keep = [r["g"] for r in ranked[:top]]
+        folded = len(ranked) > top
+        if folded:
+            gexpr = f"CASE WHEN {g} IN ({','.join('?' * len(keep))}) THEN {g} ELSE 'Other (rest)' END"
+            params = keep + wparams
+        else:
+            gexpr, params = g, wparams
+    rows = q(f"""WITH b AS ({VTP_BMU_BASE}) SELECT {bexpr} AS t, {gexpr} AS g,
+                 sum(sev) AS sev, sum(qm) AS qm, sum(qm - sev) AS dev, sum(qde) AS qde
+                 FROM b WHERE {wsql} GROUP BY ALL ORDER BY t""", params)
+    return {"available": True, "days_held": days_held, "total_days": total_days,
+            "rows": _clean(rows), "groups": keep + (["Other (rest)"] if folded else []), "names": names}
+
+
 @app.get("/api/vtp/breakdown")
-def vtp_breakdown(f: Filters = Depends(vtp_filters), group: str = "party", limit: int = 1000):
+def vtp_breakdown(start: date = Query(alias="from"), end: date = Query(alias="to"), party: str | None = None,
+                  unit: str | None = None, supplier: str | None = None, sunit: str | None = None,
+                  gsp: str | None = None, group: str = "party", limit: int = 1000):
     """One row per VTP (party), VTP unit (unit), supplier (supplier) or supplier unit (sunit), with how widely it reached."""
     if group not in VTP_DIMS:
         raise HTTPException(400, "bad group")
+    f = vtp_filters(start, end, party=party, unit=unit, supplier=supplier, sunit=sunit, gsp=gsp)
     extra = {
         "party": "any_value(sec_name) AS name, count(DISTINCT sec_unit) FILTER (qcv <> 0) AS n_units, "
                  "count(DISTINCT pri_party) FILTER (qcv <> 0) AS n_suppliers, count(DISTINCT pri_unit) FILTER (qcv <> 0) AS n_sunits",
@@ -1007,7 +1111,20 @@ def vtp_breakdown(f: Filters = Depends(vtp_filters), group: str = "party", limit
                  FROM f WHERE {f.sql} GROUP BY ALL
                  ORDER BY coalesce(down, 0) - coalesce(up, 0) DESC, abs(delivered) DESC LIMIT {int(limit)}""",
              [px["mpj_q75"], *f.params])
-    return {"rows": rows, **px}
+    bmu_days = q("SELECT count(DISTINCT settlement_date) AS n FROM vtp_bmu WHERE settlement_date BETWEEN ? AND ?",
+                 [start, end])[0]["n"]
+    bw = _vtp_bmu_where(start, end, party=party, unit=unit, supplier=supplier, sunit=sunit, gsp=gsp, scope="all")
+    if group in ("party", "unit") and bw is not None and bmu_days > 0:
+        wsql, wparams = bw
+        bcol = VTP_BMU_DIMS[group]
+        bmap = {r["g"]: r for r in q(f"""SELECT {bcol} AS g, sum(sev) AS sev, sum(qm) AS qm, sum(qm - sev) AS dev
+                                         FROM vtp_bmu WHERE {wsql} GROUP BY 1""", wparams)}
+        for r in rows:
+            b = bmap.get(r["g"])
+            r["sev"] = b["sev"] if b else None
+            r["qm"] = b["qm"] if b else None
+            r["dev"] = b["dev"] if b else None
+    return {"rows": rows, "bmu_days": bmu_days, "bmu_available": bw is not None, **px}
 
 
 VTP_CUM_BUCKETS = ("sp", "hour", "day", "week", "month")
@@ -1236,6 +1353,7 @@ class IngestRequest(BaseModel):
     start: date
     end: date
     force: bool = False
+    baselines: bool = False
 
 
 @app.post("/api/ingest")
@@ -1245,19 +1363,97 @@ async def start_ingest(req: IngestRequest):
     if req.end < req.start or (req.end - req.start).days > 3 * 366:
         raise HTTPException(400, "range must be between 1 day and 3 years")
     JOB.running = True
-    asyncio.get_running_loop().create_task(ingest.run(req.start, req.end, force=req.force, job=JOB))
+    asyncio.get_running_loop().create_task(
+        ingest.run(req.start, req.end, force=req.force, baselines=req.baselines, job=JOB))
     return JOB.as_dict()
 
 
 @app.get("/api/ingest/start")
-async def start_ingest_get(start: date, end: date, force: bool = False):
+async def start_ingest_get(start: date, end: date, force: bool = False, baselines: bool = False):
     """GET form of POST /api/ingest (the Android WebView cannot send request bodies to its in-app backend)."""
-    return await start_ingest(IngestRequest(start=start, end=end, force=force))
+    return await start_ingest(IngestRequest(start=start, end=end, force=force, baselines=baselines))
 
 
 @app.get("/api/ingest")
 def ingest_status():
     return JOB.as_dict()
+
+
+class _VtpBmuJob:
+    def __init__(self) -> None:
+        self.running = False
+        self.start = ""
+        self.end = ""
+        self.vtp_bmu_total = 0
+        self.vtp_bmu_done = 0
+        self.vtp_bmu_current = ""
+        self.vtp_bmu_unpublished: list[str] = []
+        self.vtp_bmu_error = ""
+        self.cancelled = False
+        self.started_at = 0.0
+        self.finished_at = 0.0
+
+    def as_dict(self) -> dict:
+        return {
+            "running": self.running, "start": self.start, "end": self.end,
+            "total": self.vtp_bmu_total, "done": self.vtp_bmu_done,
+            "current": self.vtp_bmu_current,
+            "unpublished": list(self.vtp_bmu_unpublished),
+            "error": self.vtp_bmu_error, "cancelled": self.cancelled,
+            "started_at": self.started_at, "finished_at": self.finished_at,
+            "elapsed": round((self.finished_at or time.time()) - self.started_at, 1) if self.started_at else 0,
+        }
+
+
+VTP_BMU_JOB = _VtpBmuJob()
+
+
+async def _run_vtp_bmu_job(start: date, end: date, force: bool) -> None:
+    try:
+        today = datetime.now(ingest.LONDON).date()
+        days = ingest.daterange(start, min(end, today))
+        async with Elexon(concurrency=4) as api:
+            await vtp.run_bmu(api, days, force=force, job=VTP_BMU_JOB, parallel=2,
+                              cancel_check=lambda: VTP_BMU_JOB.cancelled)
+    except Exception as e:  # noqa: BLE001
+        VTP_BMU_JOB.vtp_bmu_error = str(e)
+    finally:
+        VTP_BMU_JOB.running = False
+        VTP_BMU_JOB.finished_at = time.time()
+
+
+@app.get("/api/vtp/baselines/start")
+async def start_vtp_baselines(start: date = Query(alias="from"), end: date = Query(alias="to"), force: bool = False):
+    """Fetch SAA-I014 bm-unit-level SEV baselines & actual metered volumes for [from, to] in the background."""
+    if VTP_BMU_JOB.running:
+        raise HTTPException(409, "a VTP baseline fetch is already running")
+    if end < start or (end - start).days > 3 * 366:
+        raise HTTPException(400, "range must be between 1 day and 3 years")
+    VTP_BMU_JOB.running = True
+    VTP_BMU_JOB.start = start.isoformat()
+    VTP_BMU_JOB.end = end.isoformat()
+    VTP_BMU_JOB.vtp_bmu_total = 0
+    VTP_BMU_JOB.vtp_bmu_done = 0
+    VTP_BMU_JOB.vtp_bmu_current = ""
+    VTP_BMU_JOB.vtp_bmu_unpublished = []
+    VTP_BMU_JOB.vtp_bmu_error = ""
+    VTP_BMU_JOB.cancelled = False
+    VTP_BMU_JOB.started_at = time.time()
+    VTP_BMU_JOB.finished_at = 0.0
+    asyncio.get_running_loop().create_task(_run_vtp_bmu_job(start, end, force))
+    return VTP_BMU_JOB.as_dict()
+
+
+@app.get("/api/vtp/baselines/status")
+def vtp_baselines_status():
+    return VTP_BMU_JOB.as_dict()
+
+
+@app.get("/api/vtp/baselines/cancel")
+def vtp_baselines_cancel():
+    if VTP_BMU_JOB.running:
+        VTP_BMU_JOB.cancelled = True
+    return VTP_BMU_JOB.as_dict()
 
 
 # ---------------------------------------------------------------- static app

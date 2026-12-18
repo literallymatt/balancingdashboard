@@ -16,7 +16,7 @@ const DIMS = Object.keys(DIM_LABEL);
 const state = { view: 'overview', unit: null, from: null, to: null, bucket: 'auto',
   metric: 'net', split: 'tech', bdim: 'party', filters: {}, day: null, bnd: null, cmetric: 'bind', cview: 'boundary', rkind: 'production', rsplit: 'gsp', rt: null, rgsp: null, rlong: null, rmsg: null,
   ic: null, icp: null, imetric: 'net', isplit: 'ic', ibd: 'party', imap: 'volume', ipdir: 'buy', it: null, iheat: 'clear', rvd: null, rvic: null, rvm: 'over', rvt: 'over',
-  dmetric: 'proc', dsplit: 'none', dbd: 'party', dp: null, dev: null, ddir: null, dtag: null, dtest: null, dz: null, dzm: 'proc', dzev: null, dbin: null, vmap: 'gross', vp: null, vu: null, vs: null, vsc: null, vcm: 'total', vcv: 'gross', vcs: 'stack', tm: 'vol', tsp: null };
+  dmetric: 'proc', dsplit: 'none', dbd: 'party', dp: null, dev: null, ddir: null, dtag: null, dtest: null, dz: null, dzm: 'proc', dzev: null, dbin: null, vmap: 'gross', vp: null, vu: null, vs: null, vsc: null, vcm: 'total', vcv: 'gross', vcs: 'stack', tm: 'vol', tsp: null, tsev: '1', ttod: 'both', theat: 'net' };
 let META = { days: [] };
 
 function readHash() {
@@ -29,7 +29,7 @@ function readHash() {
   Object.assign(state, { bucket: 'auto', metric: vlpView ? 'volume' : 'net', split: unitView ? 'direction' : vlpView ? 'party' : 'tech', bdim: unitView ? 'pair' : 'party', day: null,
     bnd: null, cmetric: 'bind', cview: 'boundary', rkind: 'production', rsplit: 'gsp', rt: null, rgsp: null, rlong: null, rmsg: null,
     ic: null, icp: null, imetric: 'net', isplit: 'ic', ibd: 'party', imap: 'volume', ipdir: 'buy', it: null, iheat: 'clear', rvd: null, rvic: null, rvm: 'over', rvt: 'over',
-    dmetric: 'proc', dsplit: 'none', dbd: 'party', dp: null, dev: null, ddir: null, dtag: null, dtest: null, dz: null, dzm: 'proc', dzev: null, dbin: null, dpx: 'clr', dscp: 'clr', ddl: 'clr', vmap: 'gross', vp: null, vu: null, vs: null, vsc: null, vcm: 'total', vcv: 'gross', vcs: 'stack', tm: 'vol', tsp: null });
+    dmetric: 'proc', dsplit: 'none', dbd: 'party', dp: null, dev: null, ddir: null, dtag: null, dtest: null, dz: null, dzm: 'proc', dzev: null, dbin: null, dpx: 'clr', dscp: 'clr', ddl: 'clr', vmap: 'gross', vp: null, vu: null, vs: null, vsc: null, vcm: 'total', vcv: 'gross', vcs: 'stack', tm: 'vol', tsp: null, tsev: '1', ttod: 'both', theat: 'net' });
   const p = new URLSearchParams(qs || '');
   state.filters = {};
   for (const [k, v] of p) {
@@ -57,6 +57,9 @@ function stateHash() {
   if (state.view === 'vlp' && state.vmap) p.set('vmap', state.vmap);
   if (state.view === 'vtp') {
     for (const k of ['vp', 'vu', 'vs', 'tm', 'tsp', 'vsc']) if (state[k]) p.set(k, state[k]);
+    if (state.tsev === '0') p.set('tsev', '0');
+    if (state.ttod && state.ttod !== 'both') p.set('ttod', state.ttod);
+    if (state.theat && state.theat !== 'net') p.set('theat', state.theat);
     if (state.vsc) {
       if (state.vcm && state.vcm !== 'total') p.set('vcm', state.vcm);
       if (state.vcv && state.vcv !== 'gross') p.set('vcv', state.vcv);
@@ -792,6 +795,9 @@ const GLOSS = {
   vtpcomp: ['Compensation', 'What the supplier is due for the energy its customers did not take: the compensation volume times the Supplier Sourcing Cost for that half-hour. Turn-down pays the supplier; turn-up comes out negative, a payment the other way. The VTP does not pay it: suppliers are paid from a pot mutualised across BSC parties, so the VTP faces no cost that depends on when it turns demand down. Summed over a day it equals Elexon\'s system total of this compensation (scvj).'],
   vtpdown: ['Turn-down volume', 'Elexon\'s supplier compensation volume where it is positive: energy the VTP\'s sites did not use, which their supplier had bought.'],
   vtpup: ['Turn-up volume', 'Elexon\'s supplier compensation volume where it is negative: extra energy the VTP\'s sites used, shown here as a positive volume.'],
+  vtpsev: ['Expected baseline (SEV)', 'Submitted / Settlement Expected Volume (sevij in Elexon\'s SAA-I014 BM-unit report): the baseline volume each VTP secondary BM unit was expected to import (negative) or export (positive) in each half-hour, combining VTP-submitted expected volumes (P0328) and historical baselines. Reported per VTP unit (not split by supplier).'],
+  vtpqm: ['Actual metered volume', 'BM Unit Metered Volume (qmij in Elexon\'s SAA-I014 BM-unit report): what each VTP secondary BM unit\'s meters actually recorded. Negative is import (demand), positive is export (generation). Actual above baseline (actual − SEV > 0) is turn-down; actual below baseline is turn-up (e.g. extra overnight EV charging).'],
+  vtpdev: ['Deviation (Actual − Expected)', 'Actual metered volume minus Expected baseline (qmij − sevij). Positive means sites imported less (or exported more) than the baseline (turn-down); negative means they imported more (turn-up). Because this covers all 48 half-hours, it also reveals load shifting outside declared P415 trade periods.'],
   ssc: ['Supplier Sourcing Cost (SSC)', 'The price, per MWh, at which suppliers are compensated for volume a VTP moves. Elexon publishes it with each settlement period; the time-of-day chart sets it against the market price.'],
   vtptod: ['Time of day', 'Turn-down and turn-up in each half-hour of the day, averaged over the days held in the range, against the average market index price, system buy price and Supplier Sourcing Cost for that half-hour.'],
   vtpheat: ['Day × settlement period', 'One cell per half-hour: the net volume moved (turn-down less turn-up). Click a day to zoom to it.'],
@@ -3946,7 +3952,8 @@ const tNet = (r) => n0(r.down) + n0(r.up);
 const tComp = (r) => n0(r.comp_down) + n0(r.comp_up);
 const tGross = (r) => Math.abs(n0(r.down)) + Math.abs(n0(r.up));
 const tParams = (extra = {}) => ({ from: state.from, to: state.to, party: state.vp || '', unit: state.vu || '', supplier: state.vs || '', ...extra });
-const TMEAS = { vol: 'Volume', comp: 'Compensation' };
+const TMEAS = { vol: 'Volume', sev: 'Baseline vs actual', comp: 'Compensation' };
+const THEAT = { net: 'Net volume', sev: 'Expected (SEV)', qm: 'Actual metered', dev: 'Actual − Expected' };
 const TSPLIT = { none: 'Turn-down / turn-up', party: 'VTP', unit: 'VTP unit', supplier: 'Supplier', gsp: 'GSP group' };
 // By default split by what the page is not already narrowed to: suppliers on a VTP's or unit's page, VTPs (or a VTP's
 // units) once a supplier is picked.
@@ -3954,18 +3961,33 @@ const tSplit = () => (TSPLIT[state.tsp] ? state.tsp : state.vs ? (state.vu ? 'no
 const tLabel = (dim, g, names = {}) => (g === 'Other (rest)' ? g : dim === 'party' || dim === 'supplier' ? names[g] || tName(g) : dim === 'gsp' ? tGsp(g) : g);
 const nameCell = (name, id) => `${esc(name || id)}${name && name !== id ? ` <span class="muted small">${esc(id)}</span>` : ''}`;
 const absMwh = (v) => mwh(v == null ? null : Math.abs(v));
+const signedMwh = (v) => (v == null || !isFinite(v) ? '–' : `${v > 0 ? '+' : v < 0 ? '−' : ''}${mwh(Math.abs(v))}`);
 const signedPrice = (v) => (v == null || !isFinite(v) ? '–' : `${v >= 0 ? '+' : '−'}£${nf(2).format(Math.abs(v))}/MWh`);
+let bmuPollTimer = null;
+let bmuLastDone = -1;
+
+function tBmuHasAnyInRange() {
+  const days = TMETA.bmu_days || [];
+  return days.some((d) => (!state.from || d >= state.from) && (!state.to || d <= state.to));
+}
 
 async function viewVtp(main) {
+  clearTimeout(bmuPollTimer);
   const any = !!(state.vp || state.vu || state.vs);
   const split = tSplit();
+  const meas = TMEAS[state.tm] ? state.tm : 'vol';
+  const heatM = !state.vs && THEAT[state.theat] ? state.theat : 'net';
+  const hasBmu = tBmuHasAnyInRange();
+  const sevChecked = state.tsev !== '0' && !state.vs;
+  const todMode = ['both', 'sev', 'price'].includes(state.ttod) ? state.ttod : 'both';
   main.innerHTML = `
   ${any ? '<div class="card vtp-head" id="tHead"></div>' : `
   <details class="card vlp-intro">
-    <summary><b>Virtual Trading Parties in the wholesale market</b>${tip('vtp')} <span class="muted small">Who is moving customers' demand outside the Balancing Mechanism, when, and which suppliers' customers it touches. Click for more.</span></summary>
+    <summary><b>Virtual Trading Parties in the wholesale market</b>${tip('vtp')} <span class="muted small">Who is moving customers' demand outside the Balancing Mechanism, when, what baselines they submitted vs actual outturn, and which suppliers' customers they touched. Click for more.</span></summary>
     <div class="vlp-body">
       <p>Under BSC modification <b>P415</b>, a <b>Virtual Trading Party</b> (VTP) can sell flexibility from customers it does not supply in the wholesale market, not only to NESO through the Balancing Mechanism. Like a VLP, it groups sites into <b>secondary BM units</b> (ids starting <code>V__</code>), one per GSP group.</p>
       <p>Elexon's settlement data says, for every half-hour, how much each VTP unit moved its sites' demand and <b>which supplier's BM units</b> those sites sit in. Each supplier is compensated for the energy it bought for its customers but could not bill (turn-down), priced at the <b>Supplier Sourcing Cost</b> (SSC); for turn-up the payment runs the other way. The VTP does not pay this itself: it comes from a pot mutualised across BSC parties, so what a VTP earns depends on the volume it delivers, not on when.</p>
+      <p>Where BM-unit settlement data (SAA-I014 <code>bm-unit-level</code>) is held, the graphs also show each VTP's <b>Expected baseline (SEV)</b> (<code>sevij</code>, combining VTP-submitted expected volumes and historical baselines) against <b>Actual metered</b> outturn (<code>qmij</code>) across all 48 half-hours — including periods with no declared P415 trade. Negative values are demand (import), positive are export; actual above baseline is turn-down, actual below baseline is turn-up.</p>
       <p>The capture price and peak measures show how far each VTP's turn-down follows price: against the average market price and against what turn-down spread evenly through the day would give, and, more fairly, against what turn-down that simply followed the shape of national demand would give (demand, and with it price, peaks in the evening).</p>
       <ul>
         <li>Click a VTP for its own page: its units, the suppliers affected and when it trades. Click a unit to see each supplier BM unit it moved, or a supplier for its cumulative affected volume and per-BMU breakdown.</li>
@@ -3975,12 +3997,14 @@ async function viewVtp(main) {
     </div>
   </details>`}
   <div class="grid kpis" id="tKpis"></div>
+  <div class="card vtp-bmu-bar" id="tBmuBar" hidden></div>
   <div class="card">
     <div class="card-head">
-      <div><h2>Turn-down and turn-up over time${tip('vtpdir')}</h2><div class="sub" id="tTimeNote"></div></div>
+      <div><h2 id="tTimeTitle">${meas === 'sev' ? `Expected baseline (SEV) vs actual metered${tip('vtpsev')}` : `Turn-down and turn-up over time${tip('vtpdir')}`}</h2><div class="sub" id="tTimeNote"></div></div>
       <div class="controls">
-        <label class="small muted">Measure ${select('tm', Object.entries(TMEAS), state.tm === 'comp' ? 'comp' : 'vol')}${tip('vtpcomp')}</label>
+        <label class="small muted">Measure ${select('tm', Object.entries(TMEAS), meas)}${tip(meas === 'sev' ? 'vtpsev' : 'vtpcomp')}</label>
         <label class="small muted">Split by ${select('tsp', Object.entries(TSPLIT), split)}</label>
+        ${meas === 'vol' ? `<label class="small vtp-sev-chk${state.vs ? ' disabled' : ''}" id="tSevWrap" title="${esc(state.vs ? 'Baselines (SEV) and actual metered volumes are per VTP unit, not split by supplier' : 'Overlay Expected baseline (SEV) and Actual metered lines on the MWh axis')}"><input type="checkbox" id="tSev" ${sevChecked ? 'checked' : ''} ${state.vs ? 'disabled' : ''}> Baseline &amp; actual${tip('vtpsev')}</label>` : ''}
         <button class="btn" id="toggleTable">Table</button>
       </div>
     </div>
@@ -3989,11 +4013,25 @@ async function viewVtp(main) {
   </div>
   <div class="grid cols2">
     <div class="card">
-      <div class="card-head"><div><h2>Time of day${tip('vtptod')}</h2><div class="sub" id="tTodNote"></div></div></div>
+      <div class="card-head">
+        <div><h2>Time of day${tip('vtptod')}</h2><div class="sub" id="tTodNote"></div></div>
+        <div class="controls" id="tTodCtrl" ${hasBmu && !state.vs ? '' : 'hidden'}>
+          <div class="seg" role="group" aria-label="Time of day overlays">
+            <button type="button" data-tod="both" class="${todMode === 'both' ? 'on' : ''}">Both</button>
+            <button type="button" data-tod="sev" class="${todMode === 'sev' ? 'on' : ''}">Baseline &amp; actual</button>
+            <button type="button" data-tod="price" class="${todMode === 'price' ? 'on' : ''}">Prices</button>
+          </div>
+        </div>
+      </div>
       <div class="chart" id="tTod"></div>
     </div>
     <div class="card">
-      <div class="card-head"><div><h2>Day × settlement period${tip('vtpheat')}</h2><div class="sub">Net volume each half-hour (turn-down less turn-up). Click a day to zoom to it.</div></div></div>
+      <div class="card-head">
+        <div><h2>Day × settlement period${tip(heatM === 'net' ? 'vtpheat' : heatM === 'sev' ? 'vtpsev' : heatM === 'qm' ? 'vtpqm' : 'vtpdev')}</h2><div class="sub" id="tHeatNote">Net volume each half-hour (turn-down less turn-up). Click a day to zoom to it.</div></div>
+        <div class="controls" id="tHeatCtrl" ${hasBmu && !state.vs ? '' : 'hidden'}>
+          <label class="small muted">Show ${select('theat', Object.entries(THEAT), heatM)}</label>
+        </div>
+      </div>
       <div class="chart" id="tHeat"></div>
     </div>
   </div>
@@ -4018,10 +4056,21 @@ async function viewVtp(main) {
   </div>
   <div class="card tsup-detail" id="tSupDetail" hidden></div>`;
   for (const k of ['tm', 'tsp']) $('#' + k).onchange = (e) => update({ [k]: e.target.value }, true);
+  if ($('#tSev')) $('#tSev').onchange = (e) => { state.tsev = e.target.checked ? '1' : '0'; history.replaceState(null, '', stateHash()); loading($('#tTime'), () => tTime($('#tTime'), $('#tTimeTable'))); };
+  $('#tTodCtrl')?.querySelectorAll('button[data-tod]').forEach((btn) => {
+    btn.onclick = () => {
+      state.ttod = btn.dataset.tod;
+      history.replaceState(null, '', stateHash());
+      $('#tTodCtrl').querySelectorAll('button[data-tod]').forEach((b) => b.classList.toggle('on', b.dataset.tod === state.ttod));
+      loading($('#tTod'), () => tTod($('#tTod')));
+    };
+  });
+  if ($('#theat')) $('#theat').onchange = (e) => { state.theat = e.target.value; history.replaceState(null, '', stateHash()); loading($('#tHeat'), () => tHeat($('#tHeat'))); };
   $('#toggleTable').onclick = () => { const t = $('#tTimeTable'); t.hidden = !t.hidden; $('#tTime').hidden = !t.hidden; $('#toggleTable').textContent = t.hidden ? 'Table' : 'Chart'; if (t.hidden) charts.get($('#tTime'))?.resize(); };
-  aboutData(`<p>Elexon's settlement data for P415: for each settlement period, the volume each VTP unit delivered against each supplier BM unit whose customers it moved, and the volume that supplier is compensated for. Compensation is that volume times the Supplier Sourcing Cost for the period, and over a whole day it adds up to Elexon's own total of VTP compensation cashflow.</p>`, { meta: 'tMeta' });
+  aboutData(`<p>Elexon's settlement data for P415: for each settlement period, the volume each VTP unit delivered against each supplier BM unit whose customers it moved, and the volume that supplier is compensated for. Compensation is that volume times the Supplier Sourcing Cost for the period, and over a whole day it adds up to Elexon's own total of VTP compensation cashflow. Where BM-unit settlement data (<code>bm-unit-level</code>) is held, Expected baseline (SEV, <code>sevij</code>) and Actual metered (<code>qmij</code>) volumes are also shown per VTP secondary BM unit across all 48 half-hours.</p>`, { meta: 'tMeta' });
   const runs = Object.entries(TMETA.runs || {}).map(([r, n]) => `${r} ${n}`).join(', ');
-  $('#tMeta').textContent = TMETA.max ? `Settlement data held for ${TMETA.n} day${TMETA.n === 1 ? '' : 's'}, ${TMETA.min} to ${TMETA.max} (settlement runs: ${runs}). Fetched with the BM data by the Data tab or bmdash ingest.` : 'No settlement data held yet.';
+  const bmuInfo = TMETA.bmu_n ? ` Baselines (SEV & actual) held for ${TMETA.bmu_n} day${TMETA.bmu_n === 1 ? '' : 's'} (${TMETA.bmu_min} to ${TMETA.bmu_max}).` : ' No baseline (SEV & actual) days fetched yet.';
+  $('#tMeta').textContent = TMETA.max ? `Settlement data held for ${TMETA.n} day${TMETA.n === 1 ? '' : 's'}, ${TMETA.min} to ${TMETA.max} (settlement runs: ${runs}).${bmuInfo} Fetched with the BM data by the Data tab or bmdash ingest.` : 'No settlement data held yet.';
   if (any) tHead($('#tHead'));
   loading($('#tKpis'), () => tKpis($('#tKpis')));
   loading($('#tTime'), () => tTime($('#tTime'), $('#tTimeTable')));
@@ -4033,6 +4082,86 @@ async function viewVtp(main) {
   if ($('#tSunits')) loading($('#tSunits'), () => tSunits($('#tSunits')));
   if (state.vsc) openSupCum(state.vsc, { reveal: false, recordDrill: false });
   else closeSupCum(false);
+}
+
+/** Banner for VTP baseline (SEV & actual) coverage and live on-demand fetching from Elexon SAA-I014 bm-unit-level. */
+async function syncBmuBar(bmuDays, daysHeld) {
+  const bar = $('#tBmuBar');
+  if (!bar || state.view !== 'vtp') return;
+  if ($('#tTodCtrl')) $('#tTodCtrl').hidden = !(bmuDays > 0 && !state.vs);
+  if ($('#tHeatCtrl')) $('#tHeatCtrl').hidden = !(bmuDays > 0 && !state.vs);
+  let job = null;
+  try {
+    const r = await fetch('/api/vtp/baselines/status');
+    if (r.ok) job = await r.json();
+  } catch { /* ignore */ }
+  if (!bar || state.view !== 'vtp') return;
+
+  if (job && job.running) {
+    const pctDone = job.total ? Math.round((100 * job.done) / job.total) : 0;
+    bar.hidden = false;
+    bar.innerHTML = `
+      <span><b>Fetching VTP baselines (SEV &amp; actual)</b> ${esc(job.start)} to ${esc(job.end)}: ${job.done}/${job.total} day${job.total === 1 ? '' : 's'}${job.current ? ` (${esc(job.current)})` : ''} · ${job.elapsed}s${job.error ? ` · <span style="color:var(--critical)">${esc(job.error)}</span>` : ''}</span>
+      <div class="progress"><div style="width:${pctDone}%"></div></div>
+      <button type="button" class="btn small" id="tBmuCancel" ${job.cancelled ? 'disabled' : ''}>${job.cancelled ? 'Cancelling…' : 'Cancel'}</button>`;
+    $('#tBmuCancel').onclick = async () => {
+      await fetch('/api/vtp/baselines/cancel');
+      syncBmuBar(bmuDays, daysHeld);
+    };
+    if (bmuLastDone >= 0 && job.done > bmuLastDone) {
+      await loadTMeta();
+      refreshVtpCharts();
+    }
+    bmuLastDone = job.done;
+    clearTimeout(bmuPollTimer);
+    bmuPollTimer = setTimeout(() => syncBmuBar(bmuDays, daysHeld), 2500);
+    return;
+  }
+
+  if (bmuLastDone >= 0) {
+    bmuLastDone = -1;
+    await loadTMeta();
+    refreshVtpCharts();
+  }
+
+  if (!daysHeld || bmuDays >= daysHeld || state.vs) {
+    bar.hidden = true;
+    bar.innerHTML = '';
+    return;
+  }
+  const missing = daysHeld - bmuDays;
+  const errTxt = job?.error ? ` <span style="color:var(--critical)">(last error: ${esc(job.error)})</span>` : '';
+  bar.hidden = false;
+  bar.innerHTML = `
+    <span>${bmuDays === 0
+      ? `<b>Baselines (SEV) &amp; actual metered</b> not fetched yet for this range (SAA-I014 <code>bm-unit-level</code>, ~400 MB/day).${errTxt}`
+      : `<b>Baselines (SEV) &amp; actual metered</b> held for <b>${bmuDays} of ${daysHeld}</b> days in this range.${errTxt}`}</span>
+    <span class="spacer"></span>
+    <button type="button" class="btn small primary" id="tBmuFetch">${bmuDays === 0 ? `Fetch baselines (${daysHeld} day${daysHeld === 1 ? '' : 's'})` : `Fetch missing (${missing} day${missing === 1 ? '' : 's'})`}</button>`;
+  $('#tBmuFetch').onclick = async () => {
+    const qs = new URLSearchParams({ from: state.from, to: state.to });
+    const r = await fetch(`/api/vtp/baselines/start?${qs}`);
+    if (!r.ok) {
+      const msg = (await r.json().catch(() => ({}))).detail || 'could not start baseline fetch';
+      bar.innerHTML = `<span style="color:var(--critical)">${esc(msg)}</span>`;
+      return;
+    }
+    bmuLastDone = 0;
+    syncBmuBar(bmuDays, daysHeld);
+  };
+}
+
+function refreshVtpCharts() {
+  if (state.view !== 'vtp') return;
+  const hasBmu = tBmuHasAnyInRange();
+  if ($('#tTodCtrl')) $('#tTodCtrl').hidden = !(hasBmu && !state.vs);
+  if ($('#tHeatCtrl')) $('#tHeatCtrl').hidden = !(hasBmu && !state.vs);
+  if ($('#tKpis')) tKpis($('#tKpis'));
+  if ($('#tTime')) tTime($('#tTime'), $('#tTimeTable'));
+  if ($('#tTod')) tTod($('#tTod'));
+  if ($('#tHeat')) tHeat($('#tHeat'));
+  if ($('#tParties')) tParties($('#tParties'));
+  if ($('#tUnits')) tUnits($('#tUnits'));
 }
 
 /** The page's subject when one is picked: a VTP, one of its units and/or a supplier, with a way back out of each. */
@@ -4056,13 +4185,19 @@ function tHead(el) {
 
 async function tKpis(el) {
   const s = await api('vtp/summary', tParams());
+  syncBmuBar(s.bmu_days || 0, s.days_held || 0);
   const none = (msg) => { el.innerHTML = `<div class="card" style="grid-column:1/-1"><div class="empty">${msg}</div></div>`; };
   if (!s.days_held) return none(`No settlement data held for this range. ${TMETA.max ? `It is held from ${fmtDay(TMETA.min)} to ${fmtDay(TMETA.max)}.` : 'The Data tab fetches it with the BM data.'} Elexon publishes it about five working days after each day.`);
-  if (!s.n_vtps) return none('No VTP turn-down or turn-up in this range with this selection.');
+  if (!s.n_vtps && !(s.bmu_available && s.bmu_days > 0 && s.sev != null)) return none('No VTP turn-down or turn-up in this range with this selection.');
   const net = tComp(s), sel = state.vp || state.vu || state.vs;
+  const bmuKpis = s.bmu_available && s.bmu_days > 0 && s.sev != null ? [
+    kpi('Expected baseline (SEV)', mwh(s.sev), `${mwh(s.sev / s.bmu_days)} a day over ${s.bmu_days}d held · negative = demand`, 'vtpsev'),
+    kpi('Actual metered', mwh(s.qm), `${signedMwh(s.dev)} vs baseline (actual − SEV)`, 'vtpqm'),
+  ] : [];
   el.innerHTML = [
     kpi('Turn-down', mwh(s.down), `${gbp(s.comp_down)} compensation · ${mwh(n0(s.down) / s.days_held)} a day`, 'vtpdown'),
     kpi('Turn-up', absMwh(s.up), `${gbp(s.comp_up)} compensation · ${mwh(Math.abs(n0(s.up)) / s.days_held)} a day`, 'vtpup'),
+    ...bmuKpis,
     kpi('Net compensation to suppliers', gbp(net), sel ? `${pct(shareOf(net, s.system_comp))} of all VTP compensation (${gbp(s.system_comp)})` : `Elexon's total: ${gbp(s.system_comp)}`, 'vtpcomp'),
     kpi('Active VTPs', nf(0).format(s.n_vtps), `${nf(0).format(s.n_units)} VTP unit${s.n_units === 1 ? '' : 's'}`, 'vtpparty'),
     kpi('Suppliers affected', nf(0).format(s.n_suppliers), `${nf(0).format(s.n_sunits)} supplier BM unit${s.n_sunits === 1 ? '' : 's'}`, 'vtpsupplier'),
@@ -4076,12 +4211,151 @@ async function tKpis(el) {
   ].join('');
 }
 
-/** Turn-down up, turn-up down, per time bucket, optionally split by VTP, unit, supplier or region. */
+/** Turn-down up, turn-up down, per time bucket, optionally split by VTP, unit, supplier or region,
+ *  with optional Expected baseline (SEV) and Actual metered overlays (or dedicated Baseline vs actual mode). */
 async function tTime(el, tableEl) {
-  const bucket = resolveBucket(), split = tSplit(), comp = state.tm === 'comp';
-  const data = await api('vtp/agg', tParams({ bucket, group: split, rank: comp ? 'comp' : 'vol', top: 8 }));
+  const bucket = resolveBucket(), split = tSplit();
+  const meas = TMEAS[state.tm] ? state.tm : 'vol';
+  const comp = meas === 'comp', sevMode = meas === 'sev';
+
+  if (sevMode) {
+    if (state.vs) {
+      $('#tTimeNote').textContent = 'Baselines (SEV) and actual metered volumes are reported per VTP secondary BM unit, not split by supplier.';
+      if (charts.has(el)) { charts.get(el).dispose(); charts.delete(el); }
+      el.innerHTML = '<div class="empty">Clear the supplier filter to view Expected baseline (SEV) vs Actual metered volumes.</div>';
+      tableEl.innerHTML = '';
+      return;
+    }
+    const bmuGroup = ['party', 'unit', 'gsp'].includes(split) ? split : 'none';
+    const [bmu, agg] = await Promise.all([
+      api('vtp/baselines', tParams({ bucket, group: bmuGroup, top: 5 })),
+      bmuGroup === 'none' ? api('vtp/agg', tParams({ bucket, group: 'none' })) : Promise.resolve(null),
+    ]);
+    for (const [id, n] of Object.entries(bmu.names || {})) noteVtpName(id, n);
+    if (!bmu.rows.length) {
+      $('#tTimeNote').textContent = bmu.days_held
+        ? 'No baselined (SEV) volume for this selection.'
+        : 'No BM-unit baseline (SEV) data held for this range yet. Use the Fetch baselines button above (or bmdash ingest --baselines).';
+      if (charts.has(el)) { charts.get(el).dispose(); charts.delete(el); }
+      el.innerHTML = `<div class="empty">${bmu.days_held ? 'No Expected baseline (SEV) data for this selection.' : 'No baseline (SEV) data fetched for this range yet — click Fetch baselines above to load it.'}</div>`;
+      tableEl.innerHTML = '';
+      return;
+    }
+    const cats = allBuckets(bucket, [...bmu.rows, ...(agg?.rows || [])]), idx = new Map(cats.map((t, i) => [t, i]));
+    const series = [];
+    const tableCols = [{ key: 't', label: bucket === 'tod' ? 'Time of day' : 'Period' }];
+    const tableData = cats.map((t) => ({ t: bucketLabel(t, bucket) }));
+
+    if (bmuGroup === 'none') {
+      const sev = new Array(cats.length).fill(null), qm = new Array(cats.length).fill(null), dev = new Array(cats.length).fill(null);
+      for (const r of bmu.rows) if (idx.has(r.t)) { const i = idx.get(r.t); sev[i] = r.sev; qm[i] = r.qm; dev[i] = r.dev; }
+      const dn = new Array(cats.length).fill(null), up = new Array(cats.length).fill(null);
+      for (const r of (agg?.rows || [])) if (idx.has(r.t)) { const i = idx.get(r.t); dn[i] = r.down || null; up[i] = r.up || null; }
+      series.push(
+        { name: 'Turn-down', _kind: 'bar', type: 'bar', stack: 'a', barMaxWidth: 28, barCategoryGap: cats.length > 200 ? '0%' : '25%',
+          color: css('--s1'), itemStyle: { opacity: 0.30 }, emphasis: { disabled: true }, data: dn },
+        { name: 'Turn-up', _kind: 'bar', type: 'bar', stack: 'a', barMaxWidth: 28, barCategoryGap: cats.length > 200 ? '0%' : '25%',
+          color: css('--s2'), itemStyle: { opacity: 0.30 }, emphasis: { disabled: true }, data: up },
+        { name: 'Expected baseline (SEV)', _kind: 'sev', type: 'line', color: css('--s7'), symbol: 'none', z: 10,
+          lineStyle: { width: 2.2, type: 'dashed' }, data: sev },
+        { name: 'Actual metered', _kind: 'qm', type: 'line', color: css('--ink'), symbol: 'none', z: 11,
+          lineStyle: { width: 2.4 }, data: qm },
+      );
+      cats.forEach((_, i) => { tableData[i].sev = sev[i]; tableData[i].qm = qm[i]; tableData[i].dev = dev[i]; tableData[i].dn = dn[i]; tableData[i].up = up[i]; });
+      tableCols.push(
+        { key: 'sev', label: 'Expected (SEV)', num: true, fmt: mwh },
+        { key: 'qm', label: 'Actual metered', num: true, fmt: mwh },
+        { key: 'dev', label: 'Actual − Expected', num: true, fmt: signedMwh },
+        { key: 'dn', label: 'Turn-down', num: true, fmt: mwh },
+        { key: 'up', label: 'Turn-up', num: true, fmt: mwh },
+      );
+      $('#tTimeNote').textContent = `Expected baseline (SEV, dashed) vs actual metered outturn (solid), with settled turn-down/turn-up bars. Negative = demand (import), positive = export; actual above baseline is turn-down.${split === 'supplier' ? ' Baselines are per VTP unit (not split by supplier).' : ''}${bmu.days_held < bmu.total_days ? ` Held for ${bmu.days_held} of ${bmu.total_days} days.` : ''}`;
+      const o = baseOption();
+      o.xAxis = { ...o.xAxis, type: 'category', data: cats.map((t) => bucketLabel(t, bucket)) };
+      o.yAxis = { ...o.yAxis, type: 'value', axisLabel: { ...o.yAxis.axisLabel, formatter: (v) => mwh(v).replace(' MWh', '') } };
+      o.tooltip.formatter = (ps) => {
+        const i = ps[0].dataIndex;
+        const rowsHtml = [];
+        if (sev[i] != null) rowsHtml.push(`<div class="r"><i style="background:${css('--s7')}"></i><span>Expected baseline (SEV)</span><b>${esc(mwh(sev[i]))}</b></div>`);
+        if (qm[i] != null) rowsHtml.push(`<div class="r"><i style="background:${css('--ink')}"></i><span>Actual metered</span><b>${esc(mwh(qm[i]))}</b></div>`);
+        if (dev[i] != null) rowsHtml.push(`<div class="r tot"><i style="background:transparent"></i><span>Actual − Expected</span><b>${esc(signedMwh(dev[i]))}</b></div>`);
+        if (dn[i] != null) rowsHtml.push(`<div class="r"><i style="background:${css('--s1')}"></i><span>Turn-down (settled)</span><b>${esc(mwh(dn[i]))}</b></div>`);
+        if (up[i] != null) rowsHtml.push(`<div class="r"><i style="background:${css('--s2')}"></i><span>Turn-up (settled)</span><b>${esc(mwh(up[i]))}</b></div>`);
+        return `<div class="tt"><div class="t">${esc(ps[0].axisValueLabel)}</div>${rowsHtml.join('')}${clickHint(drillHint(cats[i], bucket))}</div>`;
+      };
+      o.series = series;
+      const c = chart(el);
+      c.setOption(o, true);
+      el.style.cursor = bucket === 'tod' ? 'default' : 'pointer';
+      c.getZr().off('click');
+      c.getZr().on('click', (ev) => {
+        const p = c.convertFromPixel({ seriesIndex: 0 }, [ev.offsetX, ev.offsetY]);
+        const t = cats[p?.[0]];
+        if (t != null && bucket !== 'tod') drillTime(t, bucket);
+      });
+      table(tableEl, tableCols, tableData.filter((r) => r.sev != null || r.qm != null || r.dn != null || r.up != null), { limit: 400 });
+      return;
+    }
+
+    // Split by VTP, VTP unit or GSP group: dashed Expected (SEV) + solid Actual per top group
+    const groups = orderGroups('vtp_' + bmuGroup, bmu.groups);
+    const byGroup = new Map();
+    for (const g of groups) {
+      const sev = new Array(cats.length).fill(null), qm = new Array(cats.length).fill(null);
+      for (const r of bmu.rows) if (r.g === g && idx.has(r.t)) { const i = idx.get(r.t); sev[i] = r.sev; qm[i] = r.qm; }
+      const col = colour('vtp_' + bmuGroup, g), lbl = tLabel(bmuGroup, g, bmu.names);
+      byGroup.set(g, { sev, qm, col, lbl });
+      series.push(
+        { name: `${lbl} · SEV`, _g: g, _part: 'sev', type: 'line', color: col, symbol: 'none', lineStyle: { width: 1.7, type: 'dashed' }, data: sev },
+        { name: `${lbl} · Actual`, _g: g, _part: 'qm', type: 'line', color: col, symbol: 'none', lineStyle: { width: 2.1 }, data: qm },
+      );
+      const sk = 's_' + g, qk = 'q_' + g;
+      tableCols.push({ key: sk, label: `${lbl} · SEV`, num: true, fmt: mwh }, { key: qk, label: `${lbl} · Actual`, num: true, fmt: mwh });
+      cats.forEach((_, i) => { tableData[i][sk] = sev[i]; tableData[i][qk] = qm[i]; });
+    }
+    $('#tTimeNote').textContent = `Expected baseline (SEV, dashed) vs actual metered outturn (solid), split by ${TSPLIT[bmuGroup].toLowerCase()}. Negative = demand (import), positive = export.${bmu.days_held < bmu.total_days ? ` Held for ${bmu.days_held} of ${bmu.total_days} days.` : ''}`;
+    const o = baseOption();
+    o.xAxis = { ...o.xAxis, type: 'category', data: cats.map((t) => bucketLabel(t, bucket)) };
+    o.yAxis = { ...o.yAxis, type: 'value', axisLabel: { ...o.yAxis.axisLabel, formatter: (v) => mwh(v).replace(' MWh', '') } };
+    o.tooltip.formatter = (ps) => {
+      const i = ps[0].dataIndex;
+      const lines = [];
+      let totSev = 0, totQm = 0, anyVal = false;
+      for (const g of groups) {
+        const gd = byGroup.get(g);
+        if (gd.sev[i] == null && gd.qm[i] == null) continue;
+        anyVal = true;
+        totSev += n0(gd.sev[i]); totQm += n0(gd.qm[i]);
+        const diff = gd.sev[i] != null && gd.qm[i] != null ? ` <span class="tt-sub">(${esc(signedMwh(gd.qm[i] - gd.sev[i]))})</span>` : '';
+        lines.push(`<div class="r"><i style="background:${gd.col}"></i><span>${esc(gd.lbl)}</span><b>SEV ${esc(mwh(gd.sev[i]))} · Act ${esc(mwh(gd.qm[i]))}${diff}</b></div>`);
+      }
+      if (anyVal && groups.length > 1) {
+        lines.push(`<div class="r tot"><i style="background:transparent"></i><span>Total</span><b>SEV ${esc(mwh(totSev))} · Act ${esc(mwh(totQm))} <span class="tt-sub">(${esc(signedMwh(totQm - totSev))})</span></b></div>`);
+      }
+      return `<div class="tt"><div class="t">${esc(ps[0].axisValueLabel)}</div>${lines.join('')}${clickHint(drillHint(cats[i], bucket))}</div>`;
+    };
+    o.series = series;
+    const c = chart(el);
+    c.setOption(o, true);
+    el.style.cursor = bucket === 'tod' ? 'default' : 'pointer';
+    c.getZr().off('click');
+    c.getZr().on('click', (ev) => {
+      const p = c.convertFromPixel({ seriesIndex: 0 }, [ev.offsetX, ev.offsetY]);
+      const t = cats[p?.[0]];
+      if (t != null && bucket !== 'tod') drillTime(t, bucket);
+    });
+    table(tableEl, tableCols, tableData.filter((r) => groups.some((g) => r['s_' + g] != null || r['q_' + g] != null)), { limit: 400 });
+    return;
+  }
+
+  const wantOverlay = !comp && state.tsev !== '0' && !state.vs;
+  const [data, bmu] = await Promise.all([
+    api('vtp/agg', tParams({ bucket, group: split, rank: comp ? 'comp' : 'vol', top: 8 })),
+    wantOverlay ? api('vtp/baselines', tParams({ bucket, group: 'none' })) : Promise.resolve(null),
+  ]);
   for (const [id, n] of Object.entries(data.names || {})) noteVtpName(id, n);
-  const cats = allBuckets(bucket, data.rows), idx = new Map(cats.map((t, i) => [t, i]));
+  const hasOverlay = !!(bmu && bmu.available && bmu.rows.length);
+  const cats = allBuckets(bucket, [...data.rows, ...(hasOverlay ? bmu.rows : [])]), idx = new Map(cats.map((t, i) => [t, i]));
   const groups = split === 'none' ? ['All'] : orderGroups('vtp_' + split, data.groups);
   const [dk, uk] = comp ? ['comp_down', 'comp_up'] : ['down', 'up'];
   const fmt = comp ? gbp : mwh, gap = cats.length <= 70;
@@ -4089,19 +4363,47 @@ async function tTime(el, tableEl) {
   for (const g of groups) for (const [k, part] of [[dk, 'turn-down'], [uk, 'turn-up']]) {
     const d = new Array(cats.length).fill(null);
     for (const r of data.rows) if (r.g === g && idx.has(r.t)) d[idx.get(r.t)] = r[k] || null;
-    series.push({ name: split === 'none' ? (part === 'turn-down' ? 'Turn-down' : 'Turn-up') : tLabel(split, g, data.names), _tag: part,
+    series.push({ name: split === 'none' ? (part === 'turn-down' ? 'Turn-down' : 'Turn-up') : tLabel(split, g, data.names), _tag: part, _kind: 'bar',
       type: 'bar', stack: 'a', barMaxWidth: 28, barCategoryGap: cats.length > 200 ? '0%' : '25%',
       color: split === 'none' ? css(part === 'turn-down' ? '--s1' : '--s2') : colour('vtp_' + split, g),
       itemStyle: gap ? { borderColor: css('--surface'), borderWidth: 1 } : {}, emphasis: { disabled: true }, data: d });
   }
-  $('#tTimeNote').textContent = `${comp ? 'Compensation due to suppliers' : 'Volume'}: turn-down (sites using less than they would have) upward, turn-up downward.${split === 'none' ? '' : ` Split by ${TSPLIT[split].toLowerCase()}; turn-up shares its colour.`}`;
+  const sevArr = hasOverlay ? new Array(cats.length).fill(null) : null;
+  const qmArr = hasOverlay ? new Array(cats.length).fill(null) : null;
+  const devArr = hasOverlay ? new Array(cats.length).fill(null) : null;
+  if (hasOverlay) {
+    for (const r of bmu.rows) if (idx.has(r.t)) { const i = idx.get(r.t); sevArr[i] = r.sev; qmArr[i] = r.qm; devArr[i] = r.dev; }
+    series.push(
+      { name: 'Expected baseline (SEV)', _kind: 'sev', type: 'line', color: css('--s7'), symbol: 'none', z: 10,
+        lineStyle: { width: 2, type: 'dashed' }, data: sevArr },
+      { name: 'Actual metered', _kind: 'qm', type: 'line', color: css('--ink'), symbol: 'none', z: 11,
+        lineStyle: { width: 2.2 }, data: qmArr },
+    );
+  }
+  const overlayNote = hasOverlay
+    ? ` Overlaid with Expected baseline (SEV, dashed) and Actual metered (solid; negative = demand)${bmu.days_held < bmu.total_days ? ` (${bmu.days_held}/${bmu.total_days} days held)` : ''}.`
+    : '';
+  $('#tTimeNote').textContent = `${comp ? 'Compensation due to suppliers' : 'Volume'}: turn-down (sites using less than they would have) upward, turn-up downward.${split === 'none' ? '' : ` Split by ${TSPLIT[split].toLowerCase()}; turn-up shares its colour.`}${overlayNote}`;
   const o = baseOption();
   o.xAxis = { ...o.xAxis, type: 'category', data: cats.map((t) => bucketLabel(t, bucket)) };
   o.yAxis = { ...o.yAxis, type: 'value', axisLabel: { ...o.yAxis.axisLabel, formatter: (v) => fmt(v).replace(' MWh', '') } };
   o.tooltip.formatter = (ps) => {
-    const items = ps.map((p) => ({ name: p.seriesName + (split !== 'none' ? ` · ${series[p.seriesIndex]._tag}` : ''), value: p.value, color: p.color }));
-    items.sort((a, b) => Math.abs(b.value || 0) - Math.abs(a.value || 0));
-    return tipHtml(ps[0].axisValueLabel, items, fmt, items.reduce((s, i) => s + (i.value || 0), 0)) + clickHint(drillHint(cats[ps[0].dataIndex], bucket));
+    const i = ps[0].dataIndex;
+    const barItems = ps.filter((p) => series[p.seriesIndex]._kind === 'bar')
+      .map((p) => ({ name: p.seriesName + (split !== 'none' ? ` · ${series[p.seriesIndex]._tag}` : ''), value: p.value, color: p.color }));
+    barItems.sort((a, b) => Math.abs(b.value || 0) - Math.abs(a.value || 0));
+    const barRows = barItems.filter((x) => x.value != null);
+    const barTot = barRows.reduce((s, x) => s + (x.value || 0), 0);
+    let html = `<div class="tt"><div class="t">${esc(ps[0].axisValueLabel)}</div>`;
+    for (const x of barRows) html += `<div class="r"><i style="background:${x.color}"></i><span>${esc(x.name)}</span><b>${esc(fmt(x.value))}</b></div>`;
+    if (barRows.length > 1) html += `<div class="r tot"><i style="background:transparent"></i><span>Net</span><b>${esc(fmt(barTot))}</b></div>`;
+    if (hasOverlay && (sevArr[i] != null || qmArr[i] != null)) {
+      const cls = barRows.length ? 'r tot' : 'r';
+      if (sevArr[i] != null) html += `<div class="${cls}"><i style="background:${css('--s7')}"></i><span>Expected baseline (SEV)</span><b>${esc(mwh(sevArr[i]))}</b></div>`;
+      if (qmArr[i] != null) html += `<div class="r"><i style="background:${css('--ink')}"></i><span>Actual metered</span><b>${esc(mwh(qmArr[i]))}</b></div>`;
+      if (devArr[i] != null) html += `<div class="r"><i style="background:transparent"></i><span>Actual − Expected</span><b>${esc(signedMwh(devArr[i]))}</b></div>`;
+    }
+    return `${html}${clickHint(drillHint(cats[i], bucket))}</div>`;
   };
   o.series = series;
   const c = chart(el);
@@ -4113,63 +4415,152 @@ async function tTime(el, tableEl) {
     const t = cats[p?.[0]];
     if (t != null && bucket !== 'tod') drillTime(t, bucket);
   });
+  const barSeries = series.filter((s) => s._kind === 'bar');
   const rows = cats.map((t, i) => {
     const row = { t: bucketLabel(t, bucket) };
-    series.forEach((s, j) => { row['s' + j] = s.data[i]; });
+    barSeries.forEach((s, j) => { row['s' + j] = s.data[i]; });
+    if (hasOverlay) { row._sev = sevArr[i]; row._qm = qmArr[i]; row._dev = devArr[i]; }
     return row;
-  }).filter((r) => series.some((_, j) => r['s' + j] != null));
-  table(tableEl, [{ key: 't', label: bucket === 'tod' ? 'Time of day' : 'Period' },
-    ...series.map((s, j) => ({ key: 's' + j, label: split === 'none' ? s.name : `${s.name} · ${s._tag}`, num: true, fmt }))], rows, { limit: 400 });
+  }).filter((r) => barSeries.some((_, j) => r['s' + j] != null) || r._sev != null || r._qm != null);
+  const cols = [{ key: 't', label: bucket === 'tod' ? 'Time of day' : 'Period' },
+    ...barSeries.map((s, j) => ({ key: 's' + j, label: split === 'none' ? s.name : `${s.name} · ${s._tag}`, num: true, fmt })),
+    ...(hasOverlay ? [
+      { key: '_sev', label: 'Expected (SEV)', num: true, fmt: mwh },
+      { key: '_qm', label: 'Actual metered', num: true, fmt: mwh },
+      { key: '_dev', label: 'Actual − Expected', num: true, fmt: signedMwh },
+    ] : [])];
+  table(tableEl, cols, rows, { limit: 400 });
 }
 
-/** A typical day: average turn-down and turn-up per half-hour, against market, system and sourcing prices. */
+/** A typical day: average turn-down and turn-up per half-hour, with Expected baseline (SEV) & Actual metered
+ *  (left MWh axis) and/or market, system and sourcing prices (right £/MWh axis). */
 async function tTod(el) {
-  const [v, p, s] = await Promise.all([api('vtp/agg', tParams({ bucket: 'tod', group: 'none' })),
-    api('vtp/prices', { from: state.from, to: state.to, bucket: 'tod' }), api('vtp/summary', tParams())]);
+  const [v, p, s, b] = await Promise.all([
+    api('vtp/agg', tParams({ bucket: 'tod', group: 'none' })),
+    api('vtp/prices', { from: state.from, to: state.to, bucket: 'tod' }),
+    api('vtp/summary', tParams()),
+    state.vs ? Promise.resolve(null) : api('vtp/baselines', tParams({ bucket: 'tod', group: 'none' })),
+  ]);
   const n = s.days_held || 1;
-  $('#tTodNote').textContent = `Average per day over the ${n} day${n === 1 ? '' : 's'} held in the range, against prices (right axis).`;
+  const hasBmu = !!(b && b.available && b.days_held > 0 && b.rows.length);
+  if ($('#tTodCtrl')) $('#tTodCtrl').hidden = !hasBmu;
+  const mode = hasBmu ? (['both', 'sev', 'price'].includes(state.ttod) ? state.ttod : 'both') : 'price';
+  const showSev = hasBmu && mode !== 'price';
+  const showPx = mode !== 'sev';
+  const bn = b?.days_held || 1;
+
+  const noteBits = [`Average per day over the ${n} day${n === 1 ? '' : 's'} held in the range`];
+  if (showSev && bn !== n) noteBits.push(`baselines over ${bn} day${bn === 1 ? '' : 's'} held`);
+  if (showSev && showPx) noteBits.push('baselines & actual on left axis (negative = demand), prices on right');
+  else if (showSev) noteBits.push('Expected baseline (SEV, dashed) vs Actual metered (solid; negative = demand)');
+  else noteBits.push('against prices (right axis)');
+  $('#tTodNote').textContent = noteBits.join(' · ') + '.';
+
   const sps = Array.from({ length: 48 }, (_, i) => i + 1);
   const at = (rows, sp, k) => { const r = rows.find((x) => x.t === sp); return r && r[k] != null ? r[k] : null; };
   const o = baseOption();
-  o.grid.right = 8;
+  o.grid.right = showPx ? 8 : 16;
   o.xAxis = { ...o.xAxis, type: 'category', data: sps.map(spTime), axisLabel: { ...o.xAxis.axisLabel, interval: 5 } };
-  o.yAxis = [{ ...o.yAxis, type: 'value', axisLabel: { ...o.yAxis.axisLabel, formatter: (x) => mwh(x).replace(' MWh', '') } },
-    { ...o.yAxis, type: 'value', scale: true, splitLine: { show: false }, axisLabel: { ...o.yAxis.axisLabel, formatter: (x) => `£${x}` } }];
-  const bar = { type: 'bar', stack: 'a', barCategoryGap: '20%', emphasis: { disabled: true } };
-  const line = (name, k, col, dash) => ({ name, type: 'line', yAxisIndex: 1, symbol: 'none', color: css(col), lineStyle: { width: dash ? 1.5 : 2, type: dash ? 'dashed' : 'solid' },
+  o.yAxis = showPx
+    ? [{ ...o.yAxis, type: 'value', axisLabel: { ...o.yAxis.axisLabel, formatter: (x) => mwh(x).replace(' MWh', '') } },
+      { ...o.yAxis, type: 'value', scale: true, splitLine: { show: false }, axisLabel: { ...o.yAxis.axisLabel, formatter: (x) => `£${x}` } }]
+    : { ...o.yAxis, type: 'value', axisLabel: { ...o.yAxis.axisLabel, formatter: (x) => mwh(x).replace(' MWh', '') } };
+  const bar = { type: 'bar', stack: 'a', barCategoryGap: '20%', emphasis: { disabled: true }, _unit: 'mwh' };
+  const pxLine = (name, k, col, dash) => ({ name, type: 'line', yAxisIndex: 1, symbol: 'none', color: css(col), _unit: 'price',
+    lineStyle: { width: dash ? 1.5 : 1.8, type: dash ? 'dashed' : 'solid' },
     data: sps.map((sp) => at(p.rows, sp, k)) });
+  const sevData = showSev ? sps.map((sp) => { const x = at(b.rows, sp, 'sev'); return x == null ? null : x / bn; }) : null;
+  const qmData = showSev ? sps.map((sp) => { const x = at(b.rows, sp, 'qm'); return x == null ? null : x / bn; }) : null;
+
   o.series = [
     { ...bar, name: 'Turn-down', color: css('--s1'), data: sps.map((sp) => { const x = at(v.rows, sp, 'down'); return x == null ? null : x / n; }) },
     { ...bar, name: 'Turn-up', color: css('--s2'), data: sps.map((sp) => { const x = at(v.rows, sp, 'up'); return x == null ? null : x / n; }) },
-    line('Market price', 'mpj', '--s4'), line('System buy price', 'sbp', '--s3'), line('Supplier Sourcing Cost', 'ssc', '--other', true),
+    ...(showSev ? [
+      { name: 'Expected baseline (SEV)', type: 'line', yAxisIndex: 0, symbol: 'none', color: css('--s7'), _unit: 'mwh', z: 10,
+        lineStyle: { width: 2, type: 'dashed' }, data: sevData },
+      { name: 'Actual metered', type: 'line', yAxisIndex: 0, symbol: 'none', color: css('--ink'), _unit: 'mwh', z: 11,
+        lineStyle: { width: 2.2 }, data: qmData },
+    ] : []),
+    ...(showPx ? [
+      pxLine('Market price', 'mpj', '--s4'), pxLine('System buy price', 'sbp', '--s3'), pxLine('Supplier Sourcing Cost', 'ssc', '--other', true),
+    ] : []),
   ];
-  o.tooltip.formatter = (ps) => `<div class="tt"><div class="t">${esc(ps[0].axisValueLabel)}</div>${ps.filter((q) => q.value != null).map((q) =>
-    `<div class="r"><i style="background:${q.color}"></i><span>${esc(q.seriesName)}</span><b>${esc(q.seriesIndex < 2 ? mwh(q.value) : price(q.value))}</b></div>`).join('')}</div>`;
+  o.tooltip.formatter = (ps) => {
+    const i = ps[0].dataIndex;
+    const rowsHtml = ps.filter((q) => q.value != null).map((q) => {
+      const unit = o.series[q.seriesIndex]?._unit;
+      return `<div class="r"><i style="background:${q.color}"></i><span>${esc(q.seriesName)}</span><b>${esc(unit === 'price' ? price(q.value) : mwh(q.value))}</b></div>`;
+    });
+    if (showSev && sevData[i] != null && qmData[i] != null) {
+      rowsHtml.push(`<div class="r tot"><i style="background:transparent"></i><span>Actual − Expected</span><b>${esc(signedMwh(qmData[i] - sevData[i]))}</b></div>`);
+    }
+    return `<div class="tt"><div class="t">${esc(ps[0].axisValueLabel)}</div>${rowsHtml.join('')}</div>`;
+  };
   chart(el).setOption(o, true);
 }
 
 async function tHeat(el) {
-  const data = await api('vtp/heatmap', tParams());
+  const heatM = !state.vs && THEAT[state.theat] ? state.theat : 'net';
   const days = [];
   for (let d = state.from; d <= state.to; d = addDays(d, 1)) days.push(d);
   if (days.length > 400) { el.innerHTML = '<div class="empty">Narrow the range to 400 days or fewer to see the half-hourly grid.</div>'; return; }
   const di = new Map(days.map((d, i) => [d, i]));
-  const pts = data.rows.filter((r) => di.has(r.d)).map((r) => [di.get(r.d), r.sp - 1, tNet(r)]);
+
+  let pts = [], rowByKey = null, label = 'Net volume';
+  if (heatM === 'net') {
+    const data = await api('vtp/heatmap', tParams());
+    pts = data.rows.filter((r) => di.has(r.d)).map((r) => [di.get(r.d), r.sp - 1, tNet(r)]);
+    $('#tHeatNote').textContent = 'Net volume each half-hour (turn-down less turn-up). Click a day to zoom to it.';
+  } else {
+    const data = await api('vtp/baselines', tParams({ bucket: 'heatmap' }));
+    if ($('#tHeatCtrl')) $('#tHeatCtrl').hidden = !(data.available && data.days_held > 0);
+    label = THEAT[heatM];
+    const notes = {
+      sev: 'Expected baseline (SEV) each half-hour (negative = demand, positive = export). Click a day to zoom to it.',
+      qm: 'Actual metered volume each half-hour (negative = demand, positive = export). Click a day to zoom to it.',
+      dev: 'Actual metered minus Expected baseline each half-hour (positive = turn-down, negative = turn-up). Click a day to zoom to it.',
+    };
+    $('#tHeatNote').textContent = notes[heatM];
+    if (!data.rows.length) {
+      if (charts.has(el)) { charts.get(el).dispose(); charts.delete(el); }
+      el.innerHTML = '<div class="empty">No baseline (SEV) data held for this range yet.</div>';
+      return;
+    }
+    rowByKey = new Map();
+    for (const r of data.rows) {
+      if (!di.has(r.d) || r[heatM] == null) continue;
+      const dx = di.get(r.d), sy = r.sp - 1;
+      pts.push([dx, sy, r[heatM]]);
+      rowByKey.set(`${dx}:${sy}`, r);
+    }
+  }
   const vals = pts.map((x) => x[2]).sort((a, b) => a - b);
   const qn = (q) => vals[Math.min(vals.length - 1, Math.floor(q * vals.length))] ?? 0;
-  const lo = qn(0.01), hi = qn(0.99), signed = lo < 0, M = Math.max(Math.abs(lo), Math.abs(hi)) || 1;
+  const lo = qn(0.01), hi = qn(0.99), signed = lo < 0 && hi > 0, allNeg = hi <= 0 && lo < 0;
+  const M = Math.max(Math.abs(lo), Math.abs(hi)) || 1;
   const o = baseOption();
   o.legend.show = false;
   o.grid = { left: 8, right: 16, top: 8, bottom: 44, containLabel: true };
-  o.tooltip = { ...o.tooltip, trigger: 'item', formatter: (p) => tipHtml(`${fmtDay(days[p.value[0]])} · SP ${p.value[1] + 1} (${spTime(p.value[1] + 1)})`,
-    [{ name: 'Net volume', value: p.value[2], color: p.color }], mwh) + clickHint(drillHint(days[p.value[0]], 'day')) };
+  o.tooltip = { ...o.tooltip, trigger: 'item', formatter: (p) => {
+    const head = `${fmtDay(days[p.value[0]])} · SP ${p.value[1] + 1} (${spTime(p.value[1] + 1)})`;
+    if (rowByKey) {
+      const r = rowByKey.get(`${p.value[0]}:${p.value[1]}`);
+      return `<div class="tt"><div class="t">${esc(head)}</div>` +
+        `<div class="r"><i style="background:${css('--s7')}"></i><span>Expected baseline (SEV)</span><b>${esc(mwh(r?.sev))}</b></div>` +
+        `<div class="r"><i style="background:${css('--ink')}"></i><span>Actual metered</span><b>${esc(mwh(r?.qm))}</b></div>` +
+        `<div class="r tot"><i style="background:${p.color}"></i><span>Actual − Expected</span><b>${esc(signedMwh(r?.dev))}</b></div>` +
+        `${clickHint(drillHint(days[p.value[0]], 'day'))}</div>`;
+    }
+    return tipHtml(head, [{ name: label, value: p.value[2], color: p.color }], mwh) + clickHint(drillHint(days[p.value[0]], 'day'));
+  } };
   o.xAxis = { ...o.xAxis, type: 'category', data: days.map((d) => `${+d.slice(8)} ${MON[+d.slice(5, 7) - 1]}`) };
   o.yAxis = { ...o.yAxis, type: 'category', data: Array.from({ length: 50 }, (_, i) => spTime(i + 1)), inverse: true,
     axisLabel: { ...o.yAxis.axisLabel, interval: 5 }, splitLine: { show: false }, max: 47 };
   o.visualMap = { type: 'continuous', orient: 'horizontal', left: 'center', bottom: 0, itemWidth: 10, itemHeight: 160,
-    min: signed ? -M : 0, max: signed ? M : hi || 1, calculable: false, text: [mwh(signed ? M : hi), mwh(signed ? -M : 0)],
+    min: signed ? -M : allNeg ? lo : 0, max: signed ? M : allNeg ? 0 : hi || 1, calculable: false,
+    text: [mwh(signed ? M : allNeg ? 0 : hi), mwh(signed ? -M : allNeg ? lo : 0)],
     textStyle: { color: css('--muted'), fontSize: 11 },
-    inRange: { color: signed ? [css('--div-neg'), css('--div-mid'), css('--div-pos')] : [css('--seq-lo'), css('--seq-hi')] } };
+    inRange: { color: signed ? [css('--div-neg'), css('--div-mid'), css('--div-pos')] : allNeg ? [css('--seq-hi'), css('--seq-lo')] : [css('--seq-lo'), css('--seq-hi')] } };
   o.series = [{ type: 'heatmap', data: pts, progressive: 0, itemStyle: days.length <= 45 ? { borderColor: css('--surface'), borderWidth: 1 } : {},
     emphasis: { itemStyle: { borderColor: css('--ink'), borderWidth: 1 } } }];
   const c = chart(el);
@@ -4196,9 +4587,14 @@ async function tParties(el) {
   $('#tPartiesNote').textContent = `${active} part${active === 1 ? 'y' : 'ies'} with turn-down or turn-up in the range. ${data.dw_mpj == null
     ? `Average market price ${price(data.avg_mpj)}: a VTP that turns down whenever its load is there captures about that, with about 12.5% of its turn-down at the 16:00–19:00 peak and 25% in the priciest quarter of half-hours.`
     : `Benchmarks: turn-down that simply followed national demand would capture ${price(data.dw_mpj)} (the plain average is ${price(data.avg_mpj)}), with ${pct(data.dw_peak_share)} of it at the 16:00–19:00 peak and ${pct(data.dw_hi_share)} in the priciest quarter of half-hours.`} Click one for its page.`;
+  const bmuCols = data.bmu_available && data.bmu_days > 0 ? [
+    { key: 'sev', label: 'Expected (SEV)', num: true, fmt: mwh, cls: 'hide-sm', tip: 'vtpsev' },
+    { key: 'qm', label: 'Actual', num: true, fmt: mwh, cls: 'hide-sm', tip: 'vtpqm' },
+  ] : [];
   table(el, [
     { key: 'name', label: 'Party', cls: 'wrap', html: (r) => `${nameCell(r.name, r.g)}<div class="vtp-roles">${roleTags(r.roles)}</div>` },
     ...T_COLS,
+    ...bmuCols,
     { key: 'capture', label: 'Capture price', num: true, fmt: price, tip: 'vtpcapture' },
     { key: 'premium_dw', label: 'vs load shape', num: true, fmt: signedPrice, tip: 'vtppremiumdw' },
     { key: 'premium', label: 'vs average', num: true, fmt: signedPrice, cls: 'hide-sm', tip: 'vtppremium' },
@@ -4221,10 +4617,15 @@ async function tUnits(el) {
   const data = await api('vtp/breakdown', tParams({ group: 'unit' }));
   const rows = data.rows.map((r) => ({ ...tRow(r), gspn: tGsp(r.gsp) })).filter((r) => r.gross > 0 || !state.vp);
   $('#tUnitsNote').textContent = `${rows.length} unit${rows.length === 1 ? '' : 's'}${state.vp ? ` of ${tName(state.vp)}` : ''}${state.vs ? ` that moved ${tName(state.vs)}'s customers` : ''}. Click one for the supplier BM units it moved.`;
+  const bmuCols = data.bmu_available && data.bmu_days > 0 ? [
+    { key: 'sev', label: 'Expected (SEV)', num: true, fmt: mwh, cls: 'hide-sm', tip: 'vtpsev' },
+    { key: 'qm', label: 'Actual', num: true, fmt: mwh, cls: 'hide-sm', tip: 'vtpqm' },
+  ] : [];
   table(el, [
     { key: 'g', label: 'Unit', cls: 'wrap', html: (r) => `${esc(r.g)}${state.vp ? '' : ` <span class="muted small">${esc(r.name || r.party)}</span>`}` },
     { key: 'gspn', label: 'GSP group', cls: 'hide-sm', tip: 'gspgroup' },
     ...T_COLS,
+    ...bmuCols,
     { key: 'n_suppliers', label: 'Suppliers', num: true, tip: 'vtpsupplier' }, { key: 'n_sunits', label: 'Supplier units', num: true, cls: 'hide-sm', tip: 'vtpsunit' },
     { key: 'n_periods', label: 'Active periods', num: true, cls: 'hide-sm', tip: 'vtpperiods' },
   ], rows, { onRow: (r) => drill({ vp: r.party, vu: r.g, tsp: null }), rowTip: (r) => `Open unit ${r.g}: the supplier BM units it moved`, sort: { key: 'gross', desc: true }, limit: 200 });
@@ -4616,6 +5017,7 @@ async function viewData(main) {
       <label class="small muted">From <input type="date" id="iFrom" value="${META.min ? addDays(META.min, -30) : addDays(today, -29)}"></label>
       <label class="small muted">To <input type="date" id="iTo" value="${today}"></label>
       <label class="small"><input type="checkbox" id="iForce"> Re-fetch days already held</label>
+      <label class="small" title="Also download Elexon SAA-I014 bm-unit-level (~400 MB/day) for VTP Expected baseline (SEV) and actual metered graphs"><input type="checkbox" id="iBaselines"> Include VTP baselines (~400 MB/day)</label>
       <button class="btn primary" id="iGo">Fetch</button>
     </div>
     <div id="job" style="margin-top:10px"></div>
@@ -4647,7 +5049,8 @@ async function viewData(main) {
     $('#job').innerHTML = `<div class="progress"><div style="width:${pct}%"></div></div>
       <div class="small muted">${j.running ? 'Fetching' : 'Finished'} ${esc(j.start)} to ${esc(j.end)}: ${j.done}/${j.total} days, ${j.requests} requests, ${j.elapsed}s
       ${j.failed.length ? ` · ${j.failed.length} failed (${esc(j.error)})` : ''}${!j.total && !j.running ? ' · nothing to fetch, all days held' : ''}
-      ${j.vtp_total ? ` · settlement data (VTPs tab) ${j.vtp_done}/${j.vtp_total} days${j.vtp_unpublished?.length ? `, ${j.vtp_unpublished.length} not published yet` : ''}${j.vtp_error ? ` (${esc(j.vtp_error)})` : ''}` : ''}</div>`;
+      ${j.vtp_total ? ` · settlement data (VTPs tab) ${j.vtp_done}/${j.vtp_total} days${j.vtp_unpublished?.length ? `, ${j.vtp_unpublished.length} not published yet` : ''}${j.vtp_error ? ` (${esc(j.vtp_error)})` : ''}` : ''}
+      ${j.vtp_bmu_total ? ` · VTP baselines (SEV &amp; actual) ${j.vtp_bmu_done}/${j.vtp_bmu_total} days${j.vtp_bmu_unpublished?.length ? `, ${j.vtp_bmu_unpublished.length} not published yet` : ''}${j.vtp_bmu_error ? ` (${esc(j.vtp_bmu_error)})` : ''}` : ''}</div>`;
     $('#iGo').disabled = j.running;
   };
   const poll = async () => {
@@ -4660,7 +5063,11 @@ async function viewData(main) {
     if (j.running) pollTimer = setTimeout(poll, 1500);
   };
   $('#iGo').onclick = async () => {
-    const qs = new URLSearchParams({ start: $('#iFrom').value, end: $('#iTo').value, force: $('#iForce').checked ? '1' : '0' });
+    const qs = new URLSearchParams({
+      start: $('#iFrom').value, end: $('#iTo').value,
+      force: $('#iForce').checked ? '1' : '0',
+      baselines: $('#iBaselines').checked ? '1' : '0',
+    });
     const r = await fetch(`/api/ingest/start?${qs}`);
     if (!r.ok) { $('#job').innerHTML = `<div class="small" style="color:var(--critical)">${esc((await r.json()).detail)}</div>`; return; }
     poll();
@@ -4945,17 +5352,19 @@ const SOURCES = {
       <li>Some secondary BM units are standalone batteries rather than customers' demand; the unit name often gives this away (battery site names), but Elexon does not flag it.</li>
       <li>Virtual Trading Party (BSC P415) wholesale trades and non-BM services such as the DFS are not BM actions and are not included (P415 trades are on the VTPs tab).</li>
     </ul>${BM_NOTES}`],
-  vtp: ['Elexon settlement data (SAA-I014): supplier compensation by primary and secondary BM unit, settlement period prices, party cashflows; BSC signatories', `
+  vtp: ['Elexon settlement data (SAA-I014): supplier compensation by primary and secondary BM unit, settlement period prices, party cashflows, and optional BM-unit baselines (SEV & actual); BSC signatories', `
     <h3>Sources</h3>
     <ul>
-      <li>Elexon's settlement data API (<code>data.elexon.co.uk/saa/api/v1/i014</code>), report SAA-I014, three files per settlement day: <code>primary-secondary-bm-unit-level</code> (delivered volume and supplier compensation volume per VTP unit, supplier unit and settlement period), <code>settlement-period-level</code> (Supplier Sourcing Cost, market index and system prices, system totals) and <code>party-level</code> (each party's daily compensation cashflows).</li>
+      <li>Elexon's settlement data API (<code>data.elexon.co.uk/saa/api/v1/i014</code>), report SAA-I014, three default files per settlement day: <code>primary-secondary-bm-unit-level</code> (delivered volume and supplier compensation volume per VTP unit, supplier unit and settlement period), <code>settlement-period-level</code> (Supplier Sourcing Cost, market index and system prices, system totals) and <code>party-level</code> (each party's daily compensation cashflows).</li>
+      <li>Optional fourth SAA-I014 file: <code>bm-unit-level</code> (~400 MB/day, stream-parsed for <code>V__</code> secondary BM units only): Settlement/Submitted Expected Volume (<code>sevij</code>, baseline) and actual BM unit metered volume (<code>qmij</code>) across all 48 half-hours. Fetched on demand from the VTPs tab, the Data tab checkbox, or <code>bmdash ingest --baselines</code>.</li>
       <li>Party names: Elexon's list of BSC signatories, refreshed weekly; the BM unit reference data where a party is missing from it.</li>
     </ul>
     <h3>More detail</h3>
     <ul>
       <li>Elexon publishes a day's first settlement run (Interim Information, II) about five working days later, then re-runs it (SF, R1, R2, R3, RF) over the following 14 months as meter data firms up. Each day is fetched once, with the latest run then published; <code>bmdash ingest --force</code> fetches it again.</li>
       <li>Compensation is the compensation volume times the Supplier Sourcing Cost for the period. Over a day it equals Elexon's system total of VTP compensation cashflow; what suppliers receive in total differs slightly.</li>
-      <li>Rows with neither delivered nor compensation volume are not stored.</li>
+      <li>Expected baseline (<code>sevij</code>) and actual metered volume (<code>qmij</code>) use Elexon's sign convention: negative is demand (import), positive is export (generation), so actual above baseline (<code>qmij − sevij &gt; 0</code>) is turn-down and below baseline is turn-up. Baselines are reported per secondary BM unit (not split by supplier). On the all-VTPs view, totals cover active P415 VTP units in the range; pick a VTP or unit to see all of its baselined periods.</li>
+      <li>Rows with neither delivered nor compensation volume are not stored in the primary-secondary table.</li>
     </ul>`],
   data: ['Elexon Insights Solution (BMRS) API', `
     <h3>Sources</h3>

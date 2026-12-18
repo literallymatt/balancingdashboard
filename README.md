@@ -33,7 +33,7 @@ versions that match `pyproject.toml`.
 ### Options
 
 `bmdash ingest --from 2025-01-01 --to 2025-12-31` fetches an explicit range; `--force` re-fetches.
-It also fetches Elexon's settlement data for the VTPs tab for the same days, once published (`--no-settlement` skips it).
+It also fetches Elexon's settlement data for the VTPs tab for the same days, once published (`--no-settlement` skips it; `--baselines` also downloads the ~400 MB/day BM-unit-level file for VTP Submitted/Settlement Expected Volume baselines and actual metered volumes, which can also be fetched on demand from the VTPs tab).
 The server raises its own open-file limit at start-up and runs at most two queries at a time, because every
 query reads one Parquet file per held day (macOS allows only 256 open files by default, which otherwise gives
 "IO Error: ... Too many open files" once a few months are held).
@@ -279,8 +279,13 @@ SQLite (see "What is stored" below).
   skips it. About 7 MB of downloads and 27,000 stored rows per day. The tab lists the VTPs (turn-down, turn-up, compensation, how
   many units and suppliers each reached), with the time chart, a time-of-day profile against market, system and sourcing prices
   and a day x settlement-period grid. Click a VTP for its page (its units and the suppliers it affected), a unit for the supplier
-  BM units it moved, and a supplier to narrow any of these to that supplier's customers. Stored in `data/vtp/`, `data/vtp_sp/`,
-  `data/vtp_party/` (one file per day) and `data/vtp_parties.parquet`; code in `vtp.py`.
+  BM units it moved, and a supplier to narrow any of these to that supplier's customers. Optionally, a fourth SAA-I014 file
+  (`bm-unit-level`, ~400 MB/day, stream-parsed in constant memory for `V__` secondary BM units only) can be fetched on demand from
+  the VTPs tab, via the Data tab checkbox, or with `bmdash ingest --baselines`; this adds Submitted/Settlement Expected Volume
+  (`sevij`, baseline) and actual metered volume (`qmij`) across all 48 half-hours to the over-time chart (as an overlay on the
+  turn-down/turn-up graph or as a dedicated *Baseline vs actual* measure), the time-of-day profile, the day × settlement-period
+  heatmap, KPIs and VTP/unit tables. Stored in `data/vtp/`, `data/vtp_sp/`, `data/vtp_party/`, `data/vtp_bmu/` (one file per day)
+  and `data/vtp_parties.parquet`; code in `vtp.py`.
 - **Instruction replay**: on a unit's page, the Day detail card can replay NESO's instructions
   for the day in the order they were issued (plays and loops on its own by default; pause, step,
   slider, and a Loop toggle; reduced-motion users get the final state), showing the unit's plan
