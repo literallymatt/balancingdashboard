@@ -908,8 +908,8 @@ def vtp_filters(start: date = Query(alias="from"), end: date = Query(alias="to")
                 gsp: str | None = None) -> Filters:
     f = Filters(start, end)
     for dim, raw in (("party", party), ("unit", unit), ("supplier", supplier), ("sunit", sunit), ("gsp", gsp)):
-        if raw:
-            vals = [v for v in raw.split("|") if v]
+        vals = [v for v in (raw or "").split("|") if v]
+        if vals:
             f.where.append(f"{VTP_DIMS[dim]} IN ({','.join('?' * len(vals))})")
             f.params += vals
     return f
@@ -1008,6 +1008,162 @@ def vtp_breakdown(f: Filters = Depends(vtp_filters), group: str = "party", limit
                  ORDER BY coalesce(down, 0) - coalesce(up, 0) DESC, abs(delivered) DESC LIMIT {int(limit)}""",
              [px["mpj_q75"], *f.params])
     return {"rows": rows, **px}
+
+
+VTP_CUM_BUCKETS = ("sp", "hour", "day", "week", "month")
+
+
+def _cumsum(vals: list[float]) -> list[float]:
+    out: list[float] = []
+    acc = 0.0
+    for v in vals:
+        acc += v
+        out.append(acc)
+    return out
+
+
+def _pri_gsp(pri_unit: str, fallback: str | None) -> str:
+    if len(pri_unit) > 3 and pri_unit[1:3] == "__" and "A" <= pri_unit[3] <= "P":
+        return pri_unit[3]
+    return fallback or ""
+
+
+@app.get("/api/vtp/supplier/cumulative")
+def vtp_supplier_cumulative(supplier: str, start: date = Query(alias="from"), end: date = Query(alias="to"),
+                            bucket: str = "day", party: str | None = None, unit: str | None = None,
+                            gsp: str | None = None):
+    """Cumulative affected volume (and per-bucket incremental volume) for one supplier, both in total and
+    disaggregated across every active primary BM unit (2__ id) of that supplier."""
+    if bucket not in VTP_CUM_BUCKETS:
+        raise HTTPException(400, "bad bucket")
+    supplier = supplier.strip()
+    if not supplier:
+        raise HTTPException(400, "supplier is required")
+    name_rows = q("SELECT name FROM party_names WHERE party_id = ? LIMIT 1", [supplier])
+    sup_name = name_rows[0]["name"] if name_rows and name_rows[0]["name"] else supplier
+
+    f = vtp_filters(start, end, party=party, unit=unit, gsp=gsp)
+    f.where.append("pri_party = ?")
+    f.params.append(supplier)
+    where_active = f"{f.sql} AND qcv <> 0"
+    b = BUCKETS[bucket]
+
+    bucket_rows = _clean(q(f"""SELECT {b} AS t, pri_unit AS bmu,
+                               coalesce(sum(qcv) FILTER (qcv > 0), 0.0) AS down,
+                               coalesce(sum(qcv) FILTER (qcv < 0), 0.0) AS up,
+                               coalesce(sum(comp), 0.0) AS comp,
+                               coalesce(sum(comp) FILTER (qcv > 0), 0.0) AS comp_down,
+                               coalesce(sum(comp) FILTER (qcv < 0), 0.0) AS comp_up
+                               FROM vtp WHERE {where_active}
+                               GROUP BY 1, 2 ORDER BY 1, 2""", f.params))
+    if not bucket_rows:
+        return {
+            "supplier": supplier, "name": sup_name,
+            "from": start.isoformat(), "to": end.isoformat(), "bucket": bucket,
+            "times": [],
+            "totals": {"net": 0.0, "down": 0.0, "up": 0.0, "gross": 0.0,
+                       "comp": 0.0, "comp_down": 0.0, "comp_up": 0.0,
+                       "n_bmus": 0, "n_vtps": 0, "n_units": 0, "n_periods": 0},
+            "total": {k: [] for k in ("net", "down", "up", "gross", "comp",
+                                      "cum_net", "cum_down", "cum_up", "cum_gross", "cum_comp")},
+            "bmus": [],
+        }
+
+    time_rows = _clean(q(f"""SELECT DISTINCT {b} AS t FROM vtp_sp WHERE settlement_date BETWEEN ? AND ?
+                             UNION
+                             SELECT DISTINCT {b} AS t FROM vtp WHERE {where_active}
+                             ORDER BY t""", [start, end, *f.params]))
+    times = [r["t"] for r in time_rows]
+    t_idx = {t: i for i, t in enumerate(times)}
+    n_t = len(times)
+
+    bmu_meta = {r["bmu"]: r for r in q(f"""SELECT pri_unit AS bmu, any_value(gsp) AS gsp,
+                                           count(DISTINCT sec_party) AS n_vtps,
+                                           count(DISTINCT sec_unit) AS n_units,
+                                           count(DISTINCT (settlement_date, sp)) AS n_periods
+                                           FROM vtp WHERE {where_active} GROUP BY pri_unit""", f.params)}
+    sup_counts = q(f"""SELECT count(DISTINCT sec_party) AS n_vtps,
+                       count(DISTINCT sec_unit) AS n_units,
+                       count(DISTINCT (settlement_date, sp)) AS n_periods
+                       FROM vtp WHERE {where_active}""", f.params)[0]
+
+    bmu_ids = sorted(bmu_meta)
+    unit_names = {r["bm_unit"]: r["name"] for r in q(
+        f"SELECT bm_unit, any_value(name) AS name FROM units "
+        f"WHERE bm_unit IN ({','.join('?' * len(bmu_ids))}) AND name IS NOT NULL AND name <> '' GROUP BY bm_unit",
+        bmu_ids)}
+
+    b_down = {u: [0.0] * n_t for u in bmu_ids}
+    b_up = {u: [0.0] * n_t for u in bmu_ids}
+    b_comp = {u: [0.0] * n_t for u in bmu_ids}
+    tot_comp_down = 0.0
+    tot_comp_up = 0.0
+    for r in bucket_rows:
+        i = t_idx[r["t"]]
+        u = r["bmu"]
+        b_down[u][i] = float(r["down"] or 0.0)
+        b_up[u][i] = float(r["up"] or 0.0)
+        b_comp[u][i] = float(r["comp"] or 0.0)
+        tot_comp_down += float(r["comp_down"] or 0.0)
+        tot_comp_up += float(r["comp_up"] or 0.0)
+
+    bmus = []
+    for u in bmu_ids:
+        down = b_down[u]
+        up = b_up[u]
+        net = [d + x for d, x in zip(down, up)]
+        gross = [d - x for d, x in zip(down, up)]
+        cum_down = _cumsum(down)
+        cum_up = _cumsum(up)
+        cum_net = _cumsum(net)
+        cum_gross = _cumsum(gross)
+        meta = bmu_meta[u]
+        bmus.append({
+            "bmu": u,
+            "name": unit_names.get(u, u),
+            "gsp": _pri_gsp(u, meta["gsp"]),
+            "totals": {
+                "net": cum_net[-1], "down": cum_down[-1], "up": cum_up[-1], "gross": cum_gross[-1],
+                "comp": sum(b_comp[u]),
+                "n_vtps": int(meta["n_vtps"]), "n_units": int(meta["n_units"]), "n_periods": int(meta["n_periods"]),
+            },
+            "net": net, "down": down, "up": up, "gross": gross,
+            "cum_net": cum_net, "cum_down": cum_down, "cum_up": cum_up, "cum_gross": cum_gross,
+        })
+    bmus.sort(key=lambda x: (-x["totals"]["gross"], -abs(x["totals"]["net"]), x["bmu"]))
+
+    tot_down = [sum(b["down"][i] for b in bmus) for i in range(n_t)]
+    tot_up = [sum(b["up"][i] for b in bmus) for i in range(n_t)]
+    tot_net = [d + x for d, x in zip(tot_down, tot_up)]
+    tot_gross = [d - x for d, x in zip(tot_down, tot_up)]
+    tot_comp = [sum(b_comp[b["bmu"]][i] for b in bmus) for i in range(n_t)]
+    cum_down = _cumsum(tot_down)
+    cum_up = _cumsum(tot_up)
+    cum_net = _cumsum(tot_net)
+    cum_gross = _cumsum(tot_gross)
+    cum_comp = _cumsum(tot_comp)
+
+    return {
+        "supplier": supplier,
+        "name": sup_name,
+        "from": start.isoformat(),
+        "to": end.isoformat(),
+        "bucket": bucket,
+        "times": times,
+        "totals": {
+            "net": cum_net[-1], "down": cum_down[-1], "up": cum_up[-1], "gross": cum_gross[-1],
+            "comp": cum_comp[-1], "comp_down": tot_comp_down, "comp_up": tot_comp_up,
+            "n_bmus": len(bmus),
+            "n_vtps": int(sup_counts["n_vtps"]),
+            "n_units": int(sup_counts["n_units"]),
+            "n_periods": int(sup_counts["n_periods"]),
+        },
+        "total": {
+            "net": tot_net, "down": tot_down, "up": tot_up, "gross": tot_gross, "comp": tot_comp,
+            "cum_net": cum_net, "cum_down": cum_down, "cum_up": cum_up, "cum_gross": cum_gross, "cum_comp": cum_comp,
+        },
+        "bmus": bmus,
+    }
 
 
 COSTS_JOB = {"running": False}
