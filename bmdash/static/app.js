@@ -4412,7 +4412,7 @@ function drawSupCum() {
           <button type="button" id="tSupStyleLine" class="${!stacked ? 'on' : ''}" aria-pressed="${!stacked}" title="Plot each BMU as its own cumulative line">Lines</button>
         </div>` : ''}
         <label class="small muted">Volume ${select('tSupVol', Object.entries(TVOL).map(([k, v]) => [k, v.label]), volKey)}</label>
-        <button type="button" class="btn small" id="tSupFilterTab" title="${state.vs === data.supplier ? 'Show all suppliers across the whole VTP tab' : `Narrow the entire VTP tab to ${data.name || data.supplier}`}">${state.vs === data.supplier ? 'All suppliers' : 'Filter tab'}</button>
+        <button type="button" class="btn small" id="tSupFilterTab" title="${esc(state.vs === data.supplier ? 'Show all suppliers across the whole VTP tab' : `Narrow the entire VTP tab to ${data.name || data.supplier}`)}">${state.vs === data.supplier ? 'All suppliers' : 'Filter tab'}</button>
         <button type="button" class="btn small" id="tSupClose" aria-label="Close supplier cumulative volume graph" title="Close (or click supplier row again)">Close</button>
       </div>
     </div>
@@ -4441,7 +4441,9 @@ function drawSupCum() {
   const labels = times.map((x) => bucketLabel(x, data.bucket));
   const fewPts = times.length <= 2;
   const o = baseOption();
-  o.xAxis = { ...o.xAxis, type: 'category', boundaryGap: false, data: labels };
+  o.grid.right = 24;
+  o.xAxis = { ...o.xAxis, type: 'category', boundaryGap: false, data: labels,
+    axisLabel: { ...o.xAxis.axisLabel, alignMinLabel: 'left', alignMaxLabel: 'right' } };
   o.yAxis = { ...o.yAxis, type: 'value', axisLabel: { ...o.yAxis.axisLabel, formatter: (v) => (v === 0 ? '0' : mwh(v)) } };
 
   if (mode === 'total') {
