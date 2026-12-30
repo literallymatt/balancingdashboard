@@ -279,7 +279,10 @@ SQLite (see "What is stored" below).
   skips it. About 7 MB of downloads and 27,000 stored rows per day. The tab lists the VTPs (turn-down, turn-up, compensation, how
   many units and suppliers each reached), with the time chart, a time-of-day profile against market, system and sourcing prices
   and a day x settlement-period grid. Click a VTP for its page (its units and the suppliers it affected), a unit for the supplier
-  BM units it moved, and a supplier to narrow any of these to that supplier's customers. Optionally, a fourth SAA-I014 file
+  BM units it moved, and a supplier for its cumulative
+  affected volume and its BM units. Click a supplier BM unit to see which VTPs moved it: each VTP's total and VTP units over the
+  range, its volume by day, and, for a chosen day, a row per settlement period with a column per VTP; click a period for the
+  volume and compensation of each VTP unit. *Filter tab* narrows the whole tab to the supplier. Optionally, a fourth SAA-I014 file
   (`bm-unit-level`, ~400 MB/day, stream-parsed in constant memory for `V__` secondary BM units only) can be fetched on demand from
   the VTPs tab, via the Data tab checkbox, or with `bmdash ingest --baselines`; this adds Submitted/Settlement Expected Volume
   (`sevij`, baseline) and actual metered volume (`qmij`) across all 48 half-hours to the over-time chart (as an overlay on the

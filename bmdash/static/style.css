@@ -259,6 +259,11 @@ button.btn.small { padding: 3px 10px; font-size: 12px; }
 .tsup-bmu-details summary { cursor: pointer; font-size: 12px; color: var(--ink2); user-select: none; }
 .tsup-bmu-details summary:hover { color: var(--ink); }
 .tsup-bmu-details .table-wrap { max-height: 320px; margin-top: 8px; }
+.tbmu-h { margin: 18px 0 6px; font-size: 13px; }
+.tbmu-h .small { font-weight: 400; margin-left: 6px; }
+.tbmu-day { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--grid); }
+.tbmu-day h3 { margin: 0; font-size: 13px; }
+.tbmu-table .table-wrap { max-height: 360px; }
 .tsup-bmu-solo { font-size: 12px; color: var(--s1); }
 .tsup-err { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 36px 12px; color: var(--muted); text-align: center; }
 .tt .r .tt-sub { color: var(--muted); font-size: 11px; margin-left: 4px; font-weight: 400; }
