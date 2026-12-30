@@ -283,6 +283,37 @@ class TestVtpSupplierCumulative(unittest.TestCase):
         )
         self.assertEqual(r_missing.status_code, 422)
 
+    def _bmu(self, path: str, **params) -> dict:
+        r = self.client.get(f"/api/vtp/bmu/{path}", params={"sunit": "2__ASUP1000", **params})
+        self.assertEqual(r.status_code, 200)
+        return r.json()
+
+    def test_bmu_vtps(self) -> None:
+        rng = {"from": "2026-11-01", "to": "2026-11-04", "supplier": "SUP1"}
+        d = self._bmu("vtps", **rng)
+        self.assertEqual([(v["party"], v["name"], v["units"], v["down"], v["up"], v["n_periods"]) for v in d["vtps"]],
+                         [("VTP1", "Flex Alpha Ltd", ["V__AVTP1"], 15.0, None, 2),
+                          ("VTP2", "Flex Beta Ltd", ["V__AVTP2"], None, -2.0, 1)])
+        self.assertEqual([(r["d"], r["party"], r["down"], r["up"]) for r in d["rows"]],
+                         [("2026-11-01", "VTP1", 10.0, None), ("2026-11-03", "VTP1", 5.0, None),
+                          ("2026-11-03", "VTP2", None, -2.0)])
+        self.assertEqual(d["days"], ["2026-11-01", "2026-11-02", "2026-11-03", "2026-11-04"])
+        self.assertEqual(d["n_periods"], 3)
+        # The VTPs' volumes add up to the BMU's total in the supplier breakdown.
+        cum = self.client.get("/api/vtp/supplier/cumulative", params=rng).json()
+        bmu = next(b for b in cum["bmus"] if b["bmu"] == "2__ASUP1000")
+        self.assertAlmostEqual(sum((v["down"] or 0) + (v["up"] or 0) for v in d["vtps"]), bmu["totals"]["net"])
+        self.assertEqual([v["party"] for v in self._bmu("vtps", **rng, party="VTP2")["vtps"]], ["VTP2"])
+
+    def test_bmu_periods(self) -> None:
+        d = self._bmu("periods", day="2026-11-03")
+        self.assertEqual([(r["sp"], r["name"], r["unit"], r["qcv"], r["comp"], r["ssc"]) for r in d["rows"]],
+                         [(1, "Flex Alpha Ltd", "V__AVTP1", 5.0, 500.0, 100.0),
+                          (2, "Flex Beta Ltd", "V__AVTP2", -2.0, -200.0, 100.0)])
+        self.assertEqual(d["sps"], [1, 2, 3, 4])
+        self.assertEqual(self._bmu("periods", day="2026-11-02")["rows"], [])  # another BMU's day
+        self.assertEqual(len(self._bmu("periods", day="2026-11-03", unit="V__AVTP2")["rows"]), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -16,7 +16,7 @@ const DIMS = Object.keys(DIM_LABEL);
 const state = { view: 'overview', unit: null, from: null, to: null, bucket: 'auto',
   metric: 'net', split: 'tech', bdim: 'party', filters: {}, day: null, bnd: null, cmetric: 'bind', cview: 'boundary', rkind: 'production', rsplit: 'gsp', rt: null, rgsp: null, rlong: null, rmsg: null,
   ic: null, icp: null, imetric: 'net', isplit: 'ic', ibd: 'party', imap: 'volume', ipdir: 'buy', it: null, iheat: 'clear', rvd: null, rvic: null, rvm: 'over', rvt: 'over',
-  dmetric: 'proc', dsplit: 'none', dbd: 'party', dp: null, dev: null, ddir: null, dtag: null, dtest: null, dz: null, dzm: 'proc', dzev: null, dbin: null, vmap: 'gross', vp: null, vu: null, vs: null, vsc: null, vcm: 'total', vcv: 'gross', vcs: 'stack', tm: 'vol', tsp: null, tsev: '1', ttod: 'both', theat: 'net' };
+  dmetric: 'proc', dsplit: 'none', dbd: 'party', dp: null, dev: null, ddir: null, dtag: null, dtest: null, dz: null, dzm: 'proc', dzev: null, dbin: null, vmap: 'gross', vp: null, vu: null, vs: null, vsc: null, vbm: null, vbd: null, vbp: null, vcm: 'total', vcv: 'gross', vcs: 'stack', tm: 'vol', tsp: null, tsev: '1', ttod: 'both', theat: 'net' };
 let META = { days: [] };
 
 function readHash() {
@@ -29,7 +29,7 @@ function readHash() {
   Object.assign(state, { bucket: 'auto', metric: vlpView ? 'volume' : 'net', split: unitView ? 'direction' : vlpView ? 'party' : 'tech', bdim: unitView ? 'pair' : 'party', day: null,
     bnd: null, cmetric: 'bind', cview: 'boundary', rkind: 'production', rsplit: 'gsp', rt: null, rgsp: null, rlong: null, rmsg: null,
     ic: null, icp: null, imetric: 'net', isplit: 'ic', ibd: 'party', imap: 'volume', ipdir: 'buy', it: null, iheat: 'clear', rvd: null, rvic: null, rvm: 'over', rvt: 'over',
-    dmetric: 'proc', dsplit: 'none', dbd: 'party', dp: null, dev: null, ddir: null, dtag: null, dtest: null, dz: null, dzm: 'proc', dzev: null, dbin: null, dpx: 'clr', dscp: 'clr', ddl: 'clr', vmap: 'gross', vp: null, vu: null, vs: null, vsc: null, vcm: 'total', vcv: 'gross', vcs: 'stack', tm: 'vol', tsp: null, tsev: '1', ttod: 'both', theat: 'net' });
+    dmetric: 'proc', dsplit: 'none', dbd: 'party', dp: null, dev: null, ddir: null, dtag: null, dtest: null, dz: null, dzm: 'proc', dzev: null, dbin: null, dpx: 'clr', dscp: 'clr', ddl: 'clr', vmap: 'gross', vp: null, vu: null, vs: null, vsc: null, vbm: null, vbd: null, vbp: null, vcm: 'total', vcv: 'gross', vcs: 'stack', tm: 'vol', tsp: null, tsev: '1', ttod: 'both', theat: 'net' });
   const p = new URLSearchParams(qs || '');
   state.filters = {};
   for (const [k, v] of p) {
@@ -61,6 +61,7 @@ function stateHash() {
     if (state.ttod && state.ttod !== 'both') p.set('ttod', state.ttod);
     if (state.theat && state.theat !== 'net') p.set('theat', state.theat);
     if (state.vsc) {
+      if (state.vbm) for (const k of ['vbm', 'vbd', 'vbp']) if (state[k]) p.set(k, state[k]);
       if (state.vcm && state.vcm !== 'total') p.set('vcm', state.vcm);
       if (state.vcv && state.vcv !== 'gross') p.set('vcv', state.vcv);
       if (state.vcs && state.vcs !== 'stack') p.set('vcs', state.vcs);
@@ -110,7 +111,8 @@ const DRILL_FIELDS = {
   icrev: { rvd: [(v) => `${fmtDay(v)} in detail`, 'busiest day'], rvic: [(v) => icName(v), 'busiest link'] },
   dfs: { dev: [(v) => `event ${v}`, 'latest event'], dp: [(v) => v, 'all providers'], dz: [(v) => `zone ${v}`, 'all zones'] },
   vtp: { vp: [(v) => tName(v), 'all VTPs'], vu: [(v) => `unit ${v}`, 'all units'], vs: [(v) => `supplier ${tName(v)}`, 'all suppliers'],
-    vsc: [(v) => `${tName(v)} cumulative volume`, 'supplier graph closed'] },
+    vsc: [(v) => `${tName(v)} cumulative volume`, 'supplier graph closed'],
+    vbm: [(v) => `BMU ${v}`, 'BMU closed'], vbd: [(v) => `${fmtDay(v)} by half-hour`, 'busiest day'] },
 };
 // Unit names of REMIT messages seen in the outage table, so the trail can name an opened outage (survives a reload).
 const remitNames = (() => { try { return JSON.parse(sessionStorage.getItem('remitNames')) || {}; } catch { return {}; } })();
@@ -806,6 +808,7 @@ const GLOSS = {
   vtpsupplier: ['Suppliers affected', 'The suppliers whose customers a VTP moved, named from the primary BM units the settlement data assigns its volume to. The compensation column is what each is due. Click a supplier to inspect its cumulative affected volume over time and disaggregate it by BMU.'],
   vtpsupcum: ['Cumulative affected volume', 'Running total of the electricity volume VTPs moved on this supplier\'s customers across the selected range. Switch to By BMU to disaggregate into each of the supplier\'s primary BM units (ids 2__, one per GSP group). Total moved (gross) adds turn-down and turn-up magnitudes; Net is turn-down minus turn-up (signed supplier compensation volume).'],
   vtpsunit: ['Supplier BM units', 'Primary BM units (ids 2__): a supplier\'s customers in one GSP group. Settlement assigns each VTP unit\'s volume to the supplier units its sites belong to.'],
+  vtpbmuvtps: ['VTPs behind a BMU', 'Settlement assigns each VTP unit\'s volume to the supplier BM unit its sites belong to, for every settlement period. This shows that split for one supplier BM unit: each VTP over the whole range, then by day, then by settlement period and VTP unit. Volumes are often only a few kWh per half-hour, so they are shown to 0.001 MWh.'],
   vtpshare: ['Share', 'This supplier\'s share of the net compensation shown in the table.'],
   vtpcapture: ['Capture price', 'The market index price weighted by turn-down volume: the average price of the energy the VTP sold, if it sold each MWh at that half-hour\'s market price. Compare it with the plain average market price over the same range: a VTP that dispatches whenever its load is available captures about the average, one that targets expensive half-hours captures more. Household demand itself is highest at pricey times, so some premium comes from the load shape alone: the demand-weighted price is the fairer benchmark.'],
   vtpdw: ['Demand-weighted price', 'The market index price weighted by total GB demand in each half-hour (from the same settlement data). Demand is highest in the evening, when prices are too, so this is above the plain average. It is what turn-down would capture if it simply followed the shape of national demand: capture above it means the VTP leans towards expensive half-hours beyond what the load shape gives anyway.'],
@@ -3990,7 +3993,7 @@ async function viewVtp(main) {
       <p>Where BM-unit settlement data (SAA-I014 <code>bm-unit-level</code>) is held, the graphs also show each VTP's <b>Expected baseline (SEV)</b> (<code>sevij</code>, combining VTP-submitted expected volumes and historical baselines) against <b>Actual metered</b> outturn (<code>qmij</code>) across all 48 half-hours — including periods with no declared P415 trade. Negative values are demand (import), positive are export; actual above baseline is turn-down, actual below baseline is turn-up.</p>
       <p>The capture price and peak measures show how far each VTP's turn-down follows price: against the average market price and against what turn-down spread evenly through the day would give, and, more fairly, against what turn-down that simply followed the shape of national demand would give (demand, and with it price, peaks in the evening).</p>
       <ul>
-        <li>Click a VTP for its own page: its units, the suppliers affected and when it trades. Click a unit to see each supplier BM unit it moved, or a supplier for its cumulative affected volume and per-BMU breakdown.</li>
+        <li>Click a VTP for its own page: its units, the suppliers affected and when it trades. Click a unit to see each supplier BM unit it moved, or a supplier for its cumulative affected volume and its BM units; then click a BM unit to see which VTPs moved it, day by day and in each settlement period.</li>
         <li>Elexon publishes settlement data about five working days after each day, so the latest days are not here yet. Each day is fetched with the latest settlement run published at the time.</li>
         <li>A party's actions in the Balancing Mechanism are on the VLPs tab; where a VTP also has VLP units there, its page links to them.</li>
       </ul>
@@ -4054,7 +4057,8 @@ async function viewVtp(main) {
       <div id="tSunits"></div>
     </div>` : ''}
   </div>
-  <div class="card tsup-detail" id="tSupDetail" hidden></div>`;
+  <div class="card tsup-detail" id="tSupDetail" hidden></div>
+  <div class="card tsup-detail" id="tBmuDetail" hidden></div>`;
   for (const k of ['tm', 'tsp']) $('#' + k).onchange = (e) => update({ [k]: e.target.value }, true);
   if ($('#tSev')) $('#tSev').onchange = (e) => { state.tsev = e.target.checked ? '1' : '0'; history.replaceState(null, '', stateHash()); loading($('#tTime'), () => tTime($('#tTime'), $('#tTimeTable'))); };
   $('#tTodCtrl')?.querySelectorAll('button[data-tod]').forEach((btn) => {
@@ -4080,7 +4084,7 @@ async function viewVtp(main) {
   if ($('#tUnits')) loading($('#tUnits'), () => tUnits($('#tUnits')));
   loading($('#tSup'), () => tSup($('#tSup')));
   if ($('#tSunits')) loading($('#tSunits'), () => tSunits($('#tSunits')));
-  if (state.vsc) openSupCum(state.vsc, { reveal: false, recordDrill: false });
+  if (state.vsc) { openSupCum(state.vsc, { reveal: false, recordDrill: false }); showBmu(); }
   else closeSupCum(false);
 }
 
@@ -4636,7 +4640,7 @@ async function tSup(el) {
   const rows = data.rows.map((r) => { noteVtpName(r.g, r.name); return tRow(r); }).filter((r) => r.gross > 0);
   const tot = rows.reduce((s, r) => s + r.comp, 0);
   for (const r of rows) r.share = tot ? r.comp / tot : null;
-  $('#tSupNote').textContent = `${rows.length} supplier${rows.length === 1 ? '' : 's'} whose customers were moved. Click a supplier for its cumulative affected volume graph and BMU breakdown.`;
+  $('#tSupNote').textContent = `${rows.length} supplier${rows.length === 1 ? '' : 's'} whose customers were moved. Click a supplier for its cumulative affected volume graph and its BM units, then a BM unit for the VTPs that moved it.`;
   table(el, [
     { key: 'name', label: 'Supplier', cls: 'wrap', html: (r) => `<div class="tsup-row-name"><span>${nameCell(r.name, r.g)}</span><span class="tsup-cue">${state.vsc === r.g ? 'Viewing' : 'Graph ›'}</span></div>` },
     ...T_COLS,
@@ -4666,7 +4670,7 @@ const TSUP_EXTRA_DARK = ['#2bc0ce', '#c48b7f', '#7a9be8', '#e5945b', '#b185db', 
   '#51cf66', '#849eff', '#ff7b47', '#3bc9db', '#da77f2', '#94d82d', '#ffa94d', '#adb5bd'];
 const TBUCKET_WORDS = { sp: ['half-hourly steps', 'half-hour'], hour: ['hourly steps', 'hour'], day: ['daily steps', 'day'], week: ['weekly steps', 'week'], month: ['monthly steps', 'month'] };
 
-const tSupState = { reqId: 0, data: null, bmuScope: 'all', bmuTableOpen: false };
+const tSupState = { reqId: 0, data: null, bmuScope: 'all', bmuTableOpen: true };
 
 function tSupBucket() {
   const b = resolveBucket();
@@ -4717,14 +4721,16 @@ function closeSupCum(recordDrill = true) {
   const panel = $('#tSupDetail');
   if (panel) { panel.hidden = true; panel.innerHTML = ''; }
   syncSupRowSel(null);
-  if (recordDrill && state.vsc) drill({ vsc: null }, { render: false });
+  hideBmu();
+  if (recordDrill && state.vsc) drill({ vsc: null, vbm: null, vbd: null, vbp: null }, { render: false });
 }
 
 function openSupCum(supId, { reveal = true, recordDrill = true } = {}) {
   if (!supId) return closeSupCum(recordDrill);
   const panel = $('#tSupDetail');
   if (!panel) return;
-  if (tSupState.data?.supplier !== supId) tSupState.bmuScope = 'all';
+  if (recordDrill) hideBmu();  // a different supplier; otherwise the page is being redrawn with its BMU still open
+  if (tSupState.data?.supplier !== supId) { tSupState.data = null; tSupState.bmuScope = (!recordDrill && state.vbm) || 'all'; }
   disposeSupChart();
   panel.hidden = false;
   panel.innerHTML = `
@@ -4735,7 +4741,7 @@ function openSupCum(supId, { reveal = true, recordDrill = true } = {}) {
     <div class="chart tall loading" id="tSupChart"><div class="empty">Loading…</div></div>`;
   $('#tSupClose').onclick = () => closeSupCum(true);
   syncSupRowSel(supId);
-  if (recordDrill) drill({ vsc: supId }, { render: false, reveal: reveal ? '#tSupDetail' : null });
+  if (recordDrill) drill({ vsc: supId, vbm: null, vbd: null, vbp: null }, { render: false, reveal: reveal ? '#tSupDetail' : null });
   fetchSupCum(supId);
 }
 
@@ -4818,7 +4824,8 @@ function drawSupCum() {
       </div>
     </div>
     <div class="chart tall" id="tSupChart"></div>
-    <div id="tSupBmuFoot"></div>`;
+    <div id="tSupBmuFoot"></div>
+    <div id="tSupBmuList"></div>`;
 
   const syncCtrl = (patch) => {
     Object.assign(state, patch);
@@ -4838,6 +4845,8 @@ function drawSupCum() {
     chartEl.innerHTML = `<div class="empty">No affected volume for ${esc(data.name || data.supplier)} in this date range${state.vp || state.vu ? ' with the current VTP filter' : ''}.</div>`;
     return;
   }
+
+  drawSupBmus(data, m, mode);
 
   const labels = times.map((x) => bucketLabel(x, data.bucket));
   const fewPts = times.length <= 2;
@@ -4937,14 +4946,9 @@ function drawSupCum() {
   };
   chart(chartEl).setOption(o, true);
 
-  // BMU focus bar + expandable full BMU table (handles 1 BMU and up to 37+ BMUs cleanly)
+  // Which BMUs the chart shows (suppliers can have 37 or more)
   const foot = $('#tSupBmuFoot');
-  if (bmus.length === 1) {
-    const b = bmus[0];
-    const extraName = b.name && b.name !== b.bmu ? ` (${b.name})` : '';
-    foot.innerHTML = `<div class="tsup-bmu-bar small muted">1 affected BMU: <b style="color:var(--ink)">${esc(tBmuLabel(b))}</b>${esc(extraName)}.</div>`;
-    return;
-  }
+  if (bmus.length === 1) return;
   const soloBmu = scope !== 'all' && scope !== 'top8' ? bmus.find((b) => b.bmu === scope) : null;
   foot.innerHTML = `
     <div class="tsup-bmu-bar">
@@ -4953,17 +4957,23 @@ function drawSupCum() {
         ${bmus.length > 8 ? `<button type="button" id="tBmuTop8" class="${scope === 'top8' ? 'on' : ''}" aria-pressed="${scope === 'top8'}">Top 8</button>` : ''}
       </div>` : ''}
       ${soloBmu ? `<span class="tsup-bmu-solo">Focused on <b>${esc(tBmuLabel(soloBmu))}</b></span>` : ''}
-      <span class="small muted">${hasMixedSigns ? 'Net volumes include both positive and negative BMUs, so each BMU is plotted as a line. ' : ''}Click legend items to toggle BMUs, or use the table below to isolate one.</span>
-    </div>
-    <details class="tsup-bmu-details" id="tSupBmuDetails"${tSupState.bmuTableOpen ? ' open' : ''}>
-      <summary>All ${bmus.length} BMUs — exact totals and shares (click a row to isolate on chart)</summary>
-      <div id="tSupBmuTable"></div>
-    </details>`;
+      <span class="small muted">${hasMixedSigns ? 'Net volumes include both positive and negative BMUs, so each BMU is plotted as a line. ' : ''}Click legend items to toggle BMUs.</span>
+    </div>`;
   if ($('#tBmuAll')) $('#tBmuAll').onclick = () => { tSupState.bmuScope = 'all'; drawSupCum(); };
   if ($('#tBmuTop8')) $('#tBmuTop8').onclick = () => { tSupState.bmuScope = 'top8'; drawSupCum(); };
+}
+
+/** The supplier's BM units, each opening the VTPs behind its volume. */
+function drawSupBmus(data, m, mode) {
+  const bmus = data.bmus;
+  $('#tSupBmuList').innerHTML = `
+    <details class="tsup-bmu-details" id="tSupBmuDetails"${tSupState.bmuTableOpen ? ' open' : ''}>
+      <summary><b>${bmus.length} BMU${bmus.length === 1 ? '' : 's'} affected</b>: click one to see which VTPs moved it, down to each settlement period</summary>
+      <div id="tSupBmuTable"></div>
+    </details>`;
   $('#tSupBmuDetails').addEventListener('toggle', (e) => { tSupState.bmuTableOpen = e.target.open; });
 
-  const shareDenom = m.nonNeg ? tVolVal(t[m.totKey], m) : t.gross;
+  const t = data.totals || {}, shareDenom = m.nonNeg ? tVolVal(t[m.totKey], m) : t.gross;
   const bmuRows = bmus.map((b, idx) => {
     const bt = b.totals || {};
     const metricVal = tVolVal(bt[m.totKey], m);
@@ -4975,34 +4985,302 @@ function drawSupCum() {
     };
   });
   table($('#tSupBmuTable'), [
-    { key: 'bmu', label: 'BMU', cls: 'wrap', html: (r) => `<span class="tag"><span class="dot" style="background:${r.col}"></span>${esc(r.bmu)}${r.name && r.name !== r.bmu ? ` <span class="muted small">${esc(r.name)}</span>` : ''}</span>` },
+    { key: 'bmu', label: 'BMU', cls: 'wrap', html: (r) => `<span class="tag">${mode === 'bmu' ? `<span class="dot" style="background:${r.col}"></span>` : ''}${esc(r.bmu)}${r.name && r.name !== r.bmu ? ` <span class="muted small">${esc(r.name)}</span>` : ''}</span>` },
     { key: 'gspn', label: 'GSP group', cls: 'hide-sm', tip: 'gspgroup' },
     { key: 'gross', label: 'Total moved', num: true, fmt: exactMwh },
     { key: 'down', label: 'Turn-down', num: true, fmt: exactMwh, tip: 'vtpdown' },
     { key: 'upa', label: 'Turn-up', num: true, fmt: exactMwh, cls: 'hide-sm', tip: 'vtpup' },
     { key: 'net', label: 'Net', num: true, fmt: exactMwh, cls: 'hide-sm' },
     { key: 'share', label: 'Share', num: true, fmt: pct },
+    { key: 'n_vtps', label: 'VTPs', num: true, tip: 'vtpparty' },
     { key: 'comp', label: 'Compensation', num: true, fmt: (x) => gbp(x), cls: 'hide-sm', tip: 'vtpcomp' },
   ], bmuRows, {
-    onRow: (r) => { tSupState.bmuScope = tSupState.bmuScope === r.bmu ? 'all' : r.bmu; drawSupCum(); },
-    rowCls: (r) => (tSupState.bmuScope === r.bmu ? 'sel' : ''),
+    onRow: (r) => (state.vbm === r.bmu ? closeBmu() : openBmu(data.supplier, r.bmu)),
+    rowCls: (r) => (state.vbm === r.bmu ? 'sel' : ''),
     rowId: (r) => r.bmu,
-    rowTip: (r) => (tSupState.bmuScope === r.bmu ? 'Show all BMUs again' : `Isolate ${r.bmu} on the cumulative chart`),
+    rowTip: (r) => (state.vbm === r.bmu ? `Close ${r.bmu}` : `Show which VTPs moved ${r.bmu}, by day and settlement period`),
     sort: { key: 'gross', desc: true },
   });
+}
+
+// ------------------------------------------------------------------ one supplier BMU: the VTPs behind it, by day and half-hour
+
+const tBmuState = { reqId: 0, dayReq: 0, data: null, day: null, colours: {} };
+/** Period-level volumes are often only a few kWh, so show them to the kWh. */
+const fineMwh = (v) => {
+  if (v == null || isNaN(v)) return '–';
+  const a = Math.abs(v), s = v < 0 ? '−' : '';
+  return a > 0 && a < 0.0005 ? `${s}<0.001 MWh` : `${s}${nf(3).format(a)} MWh`;
+};
+const gbp2 = (v) => (v == null || isNaN(v) ? '–' : `${v <= -0.005 ? '−' : ''}£${nf(2).format(Math.abs(v))}`);
+const spSpan = (sp) => `${spTime(sp)}–${spTime(sp + 1)}`;
+
+/** A colour per VTP: the one it has in the tab's other charts where it has one, and never the same for two VTPs. */
+function tVtpColours(ids) {
+  const out = {}, used = new Set(), have = sticky.vtp_party || new Map();
+  for (const id of ids) { const v = have.get(id); if (v && !used.has(v)) { out[id] = css(v); used.add(v); } }
+  let i = 0;
+  for (const id of ids) if (!out[id]) { while (used.has(`--s${i + 1}`)) i++; out[id] = tBmuColour(i++); }
+  return out;
+}
+
+const vtpTag = (id) => `<span class="tag"><span class="dot" style="background:${tBmuState.colours[id]}"></span>${esc(tName(id))}</span>`;
+
+function hideBmu() {
+  tBmuState.reqId++; tBmuState.dayReq++;
+  tBmuState.data = tBmuState.day = null;
+  const el = $('#tBmuDetail');
+  if (el) { el.hidden = true; el.innerHTML = ''; }
+  pruneCharts();
+}
+
+function openBmu(supId, bmu) {
+  const same = state.vsc === supId;
+  tSupState.bmuScope = bmu;
+  drill({ vsc: supId, vbm: bmu, vbd: null, vbp: null }, { render: false });
+  if (same) drawSupCum(); else openSupCum(supId, { reveal: false, recordDrill: false });
+  showBmu();
+  pendingReveal = '#tBmuDetail';
+  revealPending();
+}
+
+function closeBmu() {
+  hideBmu();
+  tSupState.bmuScope = 'all';
+  drill({ vbm: null, vbd: null, vbp: null }, { render: false });
+  drawSupCum();
+}
+
+/** Load and draw the panel for the BMU in state.vbm (nothing when none is open). */
+async function showBmu() {
+  hideBmu();
+  const el = $('#tBmuDetail'), bmu = state.vbm;
+  if (!el || !bmu) return;
+  const reqId = tBmuState.reqId;
+  const headHtml = (sub) => `<div class="card-head">
+      <div><h2>VTPs behind ${esc(bmu)} · ${esc(tGsp(unitGsp(bmu)))}${tip('vtpbmuvtps')}</h2><div class="sub">${sub}</div></div>
+      <div class="controls"><button type="button" class="btn small" id="tBmuClose" aria-label="Close the BMU breakdown">Close</button></div>
+    </div>`;
+  el.hidden = false;
+  el.innerHTML = `${headHtml('Loading…')}<div class="chart loading"></div>`;
+  $('#tBmuClose').onclick = closeBmu;
+  let data;
+  try {
+    data = await api('vtp/bmu/vtps', { from: state.from, to: state.to, supplier: state.vsc, sunit: bmu, party: state.vp || '', unit: state.vu || '' });
+  } catch (e) {
+    if (reqId !== tBmuState.reqId || !el.isConnected) return;
+    el.innerHTML = `${headHtml('')}<div class="tsup-err"><div>Could not load the VTPs: ${esc(e.message)}</div><button type="button" class="btn small" id="tBmuRetry">Try again</button></div>`;
+    $('#tBmuClose').onclick = closeBmu;
+    $('#tBmuRetry').onclick = showBmu;
+    return;
+  }
+  if (reqId !== tBmuState.reqId || !el.isConnected) return;
+  tBmuState.data = data;
+  for (const v of data.vtps) noteVtpName(v.party, v.name);
+  const narrowed = state.vu ? ` Only unit ${state.vu}, because the tab is narrowed to it.` : state.vp ? ` Only ${tName(state.vp)}, because the tab is narrowed to it.` : '';
+  const sub = `Supplier ${tName(state.vsc)} · ${rangeLabel(state)} · ${data.vtps.length} VTP${data.vtps.length === 1 ? '' : 's'} in ${nf(0).format(data.n_periods)} settlement period${data.n_periods === 1 ? '' : 's'}.${narrowed}`;
+  if (!data.vtps.length) {
+    el.innerHTML = `${headHtml(esc(sub))}<div class="empty">No VTP moved this BMU in this date range.</div>`;
+    $('#tBmuClose').onclick = closeBmu;
+    return;
+  }
+  tBmuState.colours = tVtpColours(data.vtps.map((v) => v.party));
+  const many = data.days.length > 1;
+  el.innerHTML = `${headHtml(esc(sub))}
+    <div id="tBmuVtps"></div>
+    ${many ? `<h3 class="tbmu-h">By day <span class="muted small">Turn-down upward, turn-up downward. Click a day for its settlement periods.</span></h3>
+    <div class="chart" id="tBmuDays"></div>` : ''}
+    <div class="card-head tbmu-day">
+      <div><h3>Settlement periods on <span id="tBmuDayName"></span>${tip('period')}</h3><div class="sub" id="tBmuDayNote"></div></div>
+      ${many ? `<div class="controls"><button type="button" class="btn small" id="tBmuPrev">← Day before</button><button type="button" class="btn small" id="tBmuNext">Day after →</button></div>` : ''}
+    </div>
+    <div class="chart" id="tBmuSps"></div>
+    <div class="tbmu-table" id="tBmuSpTable"></div>
+    <div id="tBmuSp"></div>`;
+  $('#tBmuClose').onclick = closeBmu;
+  const rows = data.vtps.map((v) => ({ ...tRow(v), upa: v.up ? -v.up : null, net: tNet(v), unitList: v.units.join(', ') }));
+  const tot = rows.reduce((s, r) => s + r.gross, 0);
+  for (const r of rows) r.share = ratio(r.gross, tot);
+  table($('#tBmuVtps'), [
+    { key: 'name', label: 'VTP', cls: 'wrap', html: (r) => vtpTag(r.party) },
+    { key: 'unitList', label: 'VTP units', cls: 'wrap hide-sm', tip: 'vtpunit' },
+    { key: 'gross', label: 'Total moved', num: true, fmt: fineMwh },
+    { key: 'down', label: 'Turn-down', num: true, fmt: fineMwh, tip: 'vtpdown' },
+    { key: 'upa', label: 'Turn-up', num: true, fmt: fineMwh, tip: 'vtpup' },
+    { key: 'net', label: 'Net', num: true, fmt: fineMwh, cls: 'hide-sm' },
+    { key: 'share', label: 'Share of total moved', num: true, fmt: pct },
+    { key: 'comp', label: 'Compensation', num: true, fmt: gbp2, cls: 'hide-sm', tip: 'vtpcomp' },
+    { key: 'n_periods', label: 'Active periods', num: true, cls: 'hide-sm', tip: 'vtpperiods' },
+  ], rows, { sort: { key: 'gross', desc: true } });
+  if (many) {
+    const step = (n) => {
+      const d = data.days[data.days.indexOf(tBmuDay()) + n];
+      if (d) followTrail(() => { Object.assign(state, { vbd: d, vbp: null }); history.replaceState(null, '', stateHash()); });
+      drawZoomTrail();
+      drawBmuDay();
+    };
+    $('#tBmuPrev').onclick = () => step(-1);
+    $('#tBmuNext').onclick = () => step(1);
+  }
+  drawBmuDay();
+}
+
+/** The day shown by half-hour: the one picked, or else the one with the most volume moved. */
+function tBmuDay() {
+  const { days, rows } = tBmuState.data;
+  if (days.includes(state.vbd)) return state.vbd;
+  const by = {};
+  for (const r of rows) by[r.d] = (by[r.d] || 0) + tGross(r);
+  return Object.keys(by).sort((a, b) => by[b] - by[a] || a.localeCompare(b))[0];
+}
+
+/** Stacked bars per VTP (turn-down up, turn-up down). `rows` have a category `k`, a `party`, `down` and `up`. */
+function vtpBars(el, cats, rows, { label, title, sel, hint, onPick }) {
+  const idx = new Map(cats.map((c, i) => [c, i])), si = idx.get(sel), series = [];
+  for (const { party } of tBmuState.data.vtps) for (const [k, part] of [['down', 'turn-down'], ['up', 'turn-up']]) {
+    const mine = rows.filter((r) => r.party === party && r[k]);
+    if (!mine.length) continue;
+    const d = new Array(cats.length).fill(null);
+    for (const r of mine) if (idx.has(r.k)) d[idx.get(r.k)] = r[k];
+    series.push({ name: tName(party), _part: part, type: 'bar', stack: 'a', barMaxWidth: 28, barCategoryGap: cats.length > 200 ? '0%' : '25%',
+      color: tBmuState.colours[party], emphasis: { disabled: true },
+      data: d.map((v, i) => ({ value: v, itemStyle: { opacity: si == null || i === si ? 1 : 0.45 } })) });
+  }
+  const o = baseOption();
+  o.xAxis = { ...o.xAxis, type: 'category', data: cats.map(label) };
+  o.yAxis = { ...o.yAxis, type: 'value', axisLabel: { ...o.yAxis.axisLabel, formatter: (v) => `${+v.toPrecision(4)} MWh` } };
+  o.tooltip.formatter = (ps) => {
+    const items = ps.filter((p) => p.value).map((p) => ({ name: `${p.seriesName} · ${series[p.seriesIndex]._part}`, value: p.value, color: p.color }))
+      .sort((a, b) => Math.abs(b.value) - Math.abs(a.value));
+    const head = title(cats[ps[0].dataIndex]);
+    if (!items.length) return `<div class="tt"><div class="t">${esc(head)}</div><div class="r"><span>No volume moved</span></div></div>`;
+    return tipHtml(head, items, fineMwh).replace(/<\/div>$/, '') + (items.length > 1
+      ? `<div class="r tot"><i style="background:transparent"></i><span>Net</span><b>${esc(fineMwh(items.reduce((s, x) => s + x.value, 0)))}</b></div>` : '') + `${clickHint(hint)}</div>`;
+  };
+  o.series = series;
+  const c = chart(el);
+  c.setOption(o, true);
+  el.style.cursor = 'pointer';
+  c.getZr().off('click');
+  c.getZr().on('click', (ev) => {
+    if (!c.containPixel('grid', [ev.offsetX, ev.offsetY])) return;  // the legend toggles VTPs
+    const cat = cats[c.convertFromPixel({ gridIndex: 0 }, [ev.offsetX, ev.offsetY])[0]];
+    if (cat != null) onPick(cat);
+  });
+}
+
+async function drawBmuDay() {
+  const data = tBmuState.data, day = tBmuDay(), req = ++tBmuState.dayReq;
+  if ($('#tBmuDays')) {
+    vtpBars($('#tBmuDays'), data.days, data.rows.map((r) => ({ ...r, k: r.d })), {
+      label: (d) => bucketLabel(d + 'T00:00:00', 'day'), title: fmtDay, sel: day, hint: 'Click for this day\'s settlement periods',
+      onPick: (d) => { drill({ vbd: d, vbp: null }, { render: false }); drawBmuDay(); } });
+    const i = data.days.indexOf(day);
+    $('#tBmuPrev').disabled = i <= 0;
+    $('#tBmuNext').disabled = i >= data.days.length - 1;
+  }
+  $('#tBmuDayName').textContent = fmtDay(day);
+  $('#tBmuDayNote').textContent = 'Loading…';
+  const el = $('#tBmuSps');
+  el.classList.add('loading');
+  try {
+    const d = await api('vtp/bmu/periods', { sunit: state.vbm, day, party: state.vp || '', unit: state.vu || '' });
+    if (req !== tBmuState.dayReq || !el.isConnected) return;
+    tBmuState.day = d;
+    drawBmuPeriods();
+  } catch (e) {
+    if (req !== tBmuState.dayReq || !el.isConnected) return;
+    console.error(e);
+    tBmuState.day = null;
+    charts.get(el)?.dispose(); charts.delete(el);
+    el.innerHTML = '';
+    $('#tBmuSpTable').innerHTML = $('#tBmuSp').innerHTML = '';
+    $('#tBmuDayNote').textContent = `Could not load the settlement periods: ${e.message}`;
+  }
+  el.classList.remove('loading');
+}
+
+/** The chosen day: a bar and a table row per settlement period, with a column per VTP. */
+function drawBmuPeriods() {
+  const { rows: raw, sps } = tBmuState.day;
+  const bySp = new Map(), byCell = new Map();
+  for (const r of raw) {
+    const s = bySp.get(r.sp) || bySp.set(r.sp, { sp: r.sp, down: 0, up: 0, comp: 0, ssc: r.ssc, mpj: r.mpj }).get(r.sp);
+    const key = `${r.sp}|${r.party}`;
+    const c = byCell.get(key) || byCell.set(key, { k: r.sp, party: r.party, down: 0, up: 0 }).get(key);
+    s[r.qcv > 0 ? 'down' : 'up'] += r.qcv;
+    c[r.qcv > 0 ? 'down' : 'up'] += r.qcv;
+    s.comp += n0(r.comp);
+  }
+  const vtps = tBmuState.data.vtps.map((v) => v.party).filter((p) => raw.some((r) => r.party === p));
+  const rows = [...bySp.values()];
+  for (const r of rows) { r.upa = r.up ? -r.up : null; if (!r.down) r.down = null; vtps.forEach((p, i) => { const c = byCell.get(`${r.sp}|${p}`); r['v' + i] = c ? c.down + c.up : null; }); }
+  const table_ = $('#tBmuSpTable'), chartEl = $('#tBmuSps');
+  if (!rows.length) {
+    $('#tBmuDayNote').textContent = 'No VTP moved this BMU on this day.';
+    charts.get(chartEl)?.dispose(); charts.delete(chartEl);
+    chartEl.innerHTML = '<div class="empty">No volume moved</div>';
+    table_.innerHTML = $('#tBmuSp').innerHTML = '';
+    return;
+  }
+  if (!charts.has(chartEl)) chartEl.innerHTML = '';
+  $('#tBmuDayNote').textContent = `${rows.length} settlement period${rows.length === 1 ? '' : 's'} with volume moved. Each VTP's column is its net volume (negative is turn-up). Click a period for its VTP units.`;
+  const pick = (sp) => {
+    if (!bySp.has(sp)) return;
+    state.vbp = String(sp);
+    history.replaceState(null, '', stateHash());
+    drawSel();
+  };
+  const drawSel = () => {
+    const sel = bySp.has(+state.vbp) ? +state.vbp : rows.reduce((a, b) => (tGross(b) > tGross(a) ? b : a)).sp;
+    vtpBars(chartEl, sps, [...byCell.values()], { label: spTime, title: (sp) => `SP ${sp} (${spSpan(sp)})`, sel, hint: 'Click for this period\'s VTP units', onPick: pick });
+    table_.querySelectorAll('tr[data-row-id]').forEach((tr) => {
+      const on = +tr.dataset.rowId === sel;
+      tr.classList.toggle('sel', on);
+      tr.setAttribute('aria-selected', String(on));
+    });
+    drawBmuPeriod(sel);
+  };
+  table(table_, [
+    { key: 'sp', label: 'Settlement period', num: false, html: (r) => `<b>${r.sp}</b> <span class="muted small">${spSpan(r.sp)}</span>` },
+    { key: 'down', label: 'Turn-down', num: true, fmt: fineMwh, tip: 'vtpdown' },
+    { key: 'upa', label: 'Turn-up', num: true, fmt: fineMwh, tip: 'vtpup' },
+    ...vtps.map((p, i) => ({ key: 'v' + i, label: tName(p), num: true, fmt: fineMwh })),
+    { key: 'ssc', label: 'Sourcing cost', num: true, fmt: price, cls: 'hide-sm', tip: 'ssc' },
+    { key: 'comp', label: 'Compensation', num: true, fmt: gbp2, cls: 'hide-sm', tip: 'vtpcomp' },
+  ], rows, { onRow: (r) => pick(r.sp), rowId: (r) => r.sp, rowCls: (r) => (r.sp === +state.vbp ? 'sel' : ''),
+    rowTip: (r) => `Show the VTP units that moved this BMU in SP ${r.sp}`, sort: { key: 'sp', desc: false } });
+  drawSel();
+}
+
+/** One settlement period: the settled volume of each VTP unit. */
+function drawBmuPeriod(sp) {
+  const rows = tBmuState.day.rows.filter((r) => r.sp === sp).map((r) => ({ ...r, vtp: tName(r.party), dir: r.qcv > 0 ? 'Turn-down' : 'Turn-up', vol: Math.abs(r.qcv) }));
+  const tot = rows.reduce((s, r) => s + r.vol, 0);
+  for (const r of rows) r.share = ratio(r.vol, tot);
+  const p = rows[0];
+  $('#tBmuSp').innerHTML = `<h3 class="tbmu-h">SP ${sp} (${spSpan(sp)}) by VTP unit <span class="muted small">Sourcing cost ${esc(price(p.ssc))} · market price ${esc(price(p.mpj))}</span></h3><div class="tbmu-table"></div>`;
+  table($('#tBmuSp .tbmu-table'), [
+    { key: 'vtp', label: 'VTP', cls: 'wrap', html: (r) => vtpTag(r.party) },
+    { key: 'unit', label: 'VTP unit', tip: 'vtpunit' },
+    { key: 'dir', label: 'Direction', tip: 'vtpdir' },
+    { key: 'vol', label: 'Volume', num: true, fmt: fineMwh },
+    { key: 'share', label: 'Share', num: true, fmt: pct },
+    { key: 'comp', label: 'Compensation', num: true, fmt: gbp2, tip: 'vtpcomp' },
+  ], rows, { sort: { key: 'vol', desc: true } });
 }
 
 async function tSunits(el) {
   const data = await api('vtp/breakdown', tParams({ group: 'sunit' }));
   const rows = data.rows.map((r) => ({ ...tRow(r), gspn: tGsp(unitGsp(r.g) || r.gsp) })).filter((r) => r.gross > 0);
-  $('#tSunitsNote').textContent = `${rows.length} supplier BM unit${rows.length === 1 ? '' : 's'} (2__ ids, one per supplier and GSP group) whose customers were moved.${state.vs ? '' : ' Click one to narrow the tab to that supplier.'}`;
+  $('#tSunitsNote').textContent = `${rows.length} supplier BM unit${rows.length === 1 ? '' : 's'} (2__ ids, one per supplier and GSP group) whose customers were moved. Click one to see which VTPs moved it, by day and settlement period.`;
   table(el, [
     { key: 'g', label: 'Supplier unit' }, { key: 'name', label: 'Supplier', cls: 'wrap' },
     { key: 'gspn', label: 'GSP group', cls: 'hide-sm', tip: 'gspgroup' },
     ...T_COLS,
     ...(state.vu ? [] : [{ key: 'n_units', label: 'VTP units', num: true, cls: 'hide-sm', tip: 'vtpunit' }]),
     ...(state.vp ? [] : [{ key: 'n_vtps', label: 'VTPs', num: true, tip: 'vtpparty' }]),
-  ], rows, { onRow: state.vs ? null : (r) => drill({ vs: r.supplier, vsc: r.supplier }), rowTip: state.vs ? null : (r) => `Narrow the tab to ${r.name}'s customers and show its cumulative graph`,
+  ], rows, { onRow: (r) => openBmu(r.supplier, r.g), rowTip: (r) => `Show which VTPs moved ${r.g}, by day and settlement period`,
     sort: { key: 'gross', desc: true }, limit: 300 });
 }
 

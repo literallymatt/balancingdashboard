@@ -867,7 +867,7 @@ def dfs_bids(event: str):
 # Every row of the CTE is one secondary unit x primary (supplier) unit x settlement period, with both parties named.
 VTP_BASE = """
 SELECT v.settlement_date, v.sp, v.sec_unit, v.sec_party, v.pri_unit, v.pri_party, v.gsp, v.qsd, v.qcv, v.comp,
-       coalesce(sn.name, v.sec_party) AS sec_name, coalesce(pn.name, v.pri_party) AS pri_name, s.mpj
+       coalesce(sn.name, v.sec_party) AS sec_name, coalesce(pn.name, v.pri_party) AS pri_name, s.mpj, s.ssc
 FROM vtp v LEFT JOIN party_names sn ON sn.party_id = v.sec_party LEFT JOIN party_names pn ON pn.party_id = v.pri_party
 LEFT JOIN vtp_sp s ON s.settlement_date = v.settlement_date AND s.sp = v.sp
 """
@@ -1281,6 +1281,33 @@ def vtp_supplier_cumulative(supplier: str, start: date = Query(alias="from"), en
         },
         "bmus": bmus,
     }
+
+
+@app.get("/api/vtp/bmu/vtps")
+def vtp_bmu_vtps(sunit: str, f: Filters = Depends(vtp_filters)):
+    """Who moved one supplier BM unit's customers: each VTP's totals over the range, and its volume on each day."""
+    start, end = f.params[:2]
+    active = f"{f.sql} AND qcv <> 0"
+    vtps = q(f"""WITH f AS ({VTP_BASE}) SELECT sec_party AS party, any_value(sec_name) AS name,
+                 list_sort(list(DISTINCT sec_unit)) AS units, {VTP_MEASURES},
+                 count(DISTINCT (settlement_date, sp)) AS n_periods
+                 FROM f WHERE {active} GROUP BY sec_party ORDER BY sum(abs(qcv)) DESC, party""", f.params)
+    rows = q(f"""WITH f AS ({VTP_BASE}) SELECT CAST(settlement_date AS VARCHAR) AS d, sec_party AS party, {VTP_MEASURES}
+                 FROM f WHERE {active} GROUP BY settlement_date, sec_party ORDER BY d, party""", f.params)
+    days = q("""SELECT DISTINCT CAST(settlement_date AS VARCHAR) AS d FROM vtp_sp
+                WHERE settlement_date BETWEEN ? AND ? ORDER BY d""", [start, end])
+    n_periods = q(f"SELECT count(DISTINCT (settlement_date, sp)) AS n FROM vtp WHERE {active}", f.params)[0]["n"]
+    return {"bmu": sunit, "vtps": vtps, "rows": rows, "days": [r["d"] for r in days], "n_periods": n_periods}
+
+
+@app.get("/api/vtp/bmu/periods")
+def vtp_bmu_periods(sunit: str, day: date, party: str | None = None, unit: str | None = None):
+    """One supplier BM unit on one day, as settled: a row per settlement period and VTP unit that moved it."""
+    f = vtp_filters(day, day, party=party, unit=unit, sunit=sunit)
+    rows = q(f"""WITH f AS ({VTP_BASE}) SELECT sp, sec_party AS party, sec_name AS name, sec_unit AS unit, qcv, comp, ssc, mpj
+                 FROM f WHERE {f.sql} AND qcv <> 0 ORDER BY sp, abs(qcv) DESC, sec_unit""", f.params)
+    sps = q("SELECT DISTINCT sp FROM vtp_sp WHERE settlement_date = ? ORDER BY sp", [day])
+    return {"bmu": sunit, "day": day.isoformat(), "rows": rows, "sps": [r["sp"] for r in sps]}
 
 
 COSTS_JOB = {"running": False}
